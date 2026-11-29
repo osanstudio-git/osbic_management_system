@@ -35,7 +35,6 @@ export const AccountsNavHeader: React.FC<AccountsNavHeaderProps> = ({
     { label: 'Client Receivables & Aging', path: `${basePath}/accounts/receivables`, icon: Users },
     { label: 'Gov Fee Audit & Variance', path: `${basePath}/accounts/gov-audit`, icon: Landmark },
     { label: 'Accounts Overview', path: `${basePath}/accounts`, icon: Wallet },
-    { label: 'OSBIC Migrate Hub', path: `${basePath}/migrate`, icon: Globe },
   ];
 
   return (

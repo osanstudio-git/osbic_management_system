@@ -12,11 +12,12 @@ import { supabase } from '../../lib/supabase';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import AccountsNavHeader from '../../components/employee/accounts/AccountsNavHeader';
+import { useBranch } from '../../contexts/BranchContext';
 import { downloadInvoice, downloadReceipt } from '../../utils/invoiceGenerator';
 
 export default function MigrateReportDashboard() {
   const navigate = useNavigate();
+  const { branches } = useBranch();
   const isAdmin = window.location.pathname.startsWith('/admin');
   const basePath = isAdmin ? '/admin' : '/employee';
 
@@ -320,27 +321,56 @@ export default function MigrateReportDashboard() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Accounts Navigation Suite */}
-      <AccountsNavHeader
-        title="OSBIC Migrate Sales & Financial Reports"
-        description="Master sales reporting, client payment verification, and branch revenue attribution for the Migrate division"
-        selectedBranchId={selectedBranchId}
-        onBranchChange={setSelectedBranchId}
-      >
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 via-yellow-400 to-sky-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/10 shrink-0">
+            <Globe size={26} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400">
+                FINANCIAL & SALES REPORT
+              </span>
+              <span className="text-xs text-muted-foreground">OSBIC Migrate Division</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-syne font-bold text-foreground mt-0.5">
+              OSBIC Migrate • Sales & Revenue Reports
+            </h1>
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={handleExportCSV}
-          className="px-3.5 py-1.5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold flex items-center gap-1.5 shadow-md shadow-primary/20 transition-all active:scale-95"
+          className="px-4 py-2.5 rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold flex items-center gap-2 shadow-md shadow-primary/20 transition-all active:scale-95 self-start sm:self-auto"
           title="Export Filtered Sales Report to CSV"
         >
-          <Download size={14} />
+          <Download size={15} />
           <span>Export Sales CSV</span>
         </button>
-      </AccountsNavHeader>
+      </div>
 
       {/* Control Bar: Timeframe, Search, and Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-card border border-border p-4 rounded-3xl shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Branch Filter */}
+          <div className="flex items-center gap-1.5 bg-muted/40 border border-border px-3 py-1.5 rounded-2xl text-xs">
+            <Building2 size={13} className="text-muted-foreground shrink-0" />
+            <select
+              value={selectedBranchId || ''}
+              onChange={(e) => setSelectedBranchId(e.target.value ? e.target.value : null)}
+              className="bg-transparent font-bold text-foreground focus:outline-none cursor-pointer pr-1 text-xs"
+            >
+              <option value="" className="bg-[#0A0F1E] text-foreground">All Branches</option>
+              {branches.map(b => (
+                <option key={b.id} value={b.id} className="bg-[#0A0F1E] text-foreground">
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Timeframe Presets */}
           <div className="bg-muted/40 border border-border p-1 rounded-2xl flex items-center gap-1 text-xs font-semibold">
             {(['month', 'week', 'today', 'all'] as const).map((preset) => (
