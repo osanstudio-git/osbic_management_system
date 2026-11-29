@@ -72,6 +72,21 @@ export const DailySalesSheetModal: React.FC<Props> = ({ isOpen, onClose, default
       : viewMode === 'weekly'
       ? `Weekly_Sales_Report_${weeklySheetData?.employee.full_name?.replace(/\s+/g, '_')}_${weekStartDate}`
       : `Monthly_Sales_Report_${monthlySheetData?.employee.full_name?.replace(/\s+/g, '_')}_${monthYear}`,
+    pageStyle: `
+      @page {
+        size: A4 portrait;
+        margin: 6mm 8mm !important;
+      }
+      @media print {
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: white !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+      }
+    `,
   });
 
   const exportToCSV = () => {
@@ -85,14 +100,14 @@ export const DailySalesSheetModal: React.FC<Props> = ({ isOpen, onClose, default
       lines.push(`Branch,"${monthlySheetData.employee.branch_name || 'Main Branch'}"`);
       lines.push('');
       lines.push('MONTHLY TOTALS');
-      lines.push('New Clients,Calls,+ve Calls,-ve Calls,Active Leads,Lost Leads,Quotes,Quote Value (OMR),Deals,Deal Value (OMR)');
+      lines.push('New Clients,Calls,+ve Calls,-ve Calls,Active Leads,Lost Leads,Quotes,Quote Value (OMR),Deals,Total Billed (OMR),Gov Fee (OMR),Net Profit (OMR),Profit Margin (%),Avg Deal Size (OMR)');
       const t = monthlySheetData.totals;
-      lines.push(`${t.newClientsConnectedCount},${t.interactionsCount},${t.positiveCallsCount},${t.negativeCallsCount},${t.positiveLeadsCount},${t.negativeLeadsCount},${t.quotesCount},${t.quotesTotalAmount.toFixed(3)},${t.convertedDealsCount},${t.convertedDealsAmount.toFixed(3)}`);
+      lines.push(`${t.newClientsConnectedCount},${t.interactionsCount},${t.positiveCallsCount},${t.negativeCallsCount},${t.positiveLeadsCount},${t.negativeLeadsCount},${t.quotesCount},${t.quotesTotalAmount.toFixed(3)},${t.convertedDealsCount},${t.convertedDealsAmount.toFixed(3)},${t.convertedDealsGovtFee.toFixed(3)},${t.convertedDealsProfit.toFixed(3)},${t.profitMargin.toFixed(1)}%,${t.avgDealSize.toFixed(3)}`);
       lines.push('');
       lines.push('WEEKLY BREAKDOWN');
-      lines.push('Week,From,To,New Clients,Calls,+ve Calls,-ve Calls,Quotes,Quote Value (OMR),Deals,Deal Value (OMR)');
+      lines.push('Week,From,To,New Clients,Calls,+ve Calls,-ve Calls,Quotes,Quote Value (OMR),Deals,Total Billed (OMR),Gov Fee (OMR),Net Profit (OMR)');
       monthlySheetData.weeks.forEach(w => {
-        lines.push(`${w.weekLabel},${w.weekStart},${w.weekEnd},${w.newClientsConnectedCount},${w.interactionsCount},${w.positiveCallsCount},${w.negativeCallsCount},${w.quotesCount},${w.quotesTotalAmount.toFixed(3)},${w.convertedDealsCount},${w.convertedDealsAmount.toFixed(3)}`);
+        lines.push(`${w.weekLabel},${w.weekStart},${w.weekEnd},${w.newClientsConnectedCount},${w.interactionsCount},${w.positiveCallsCount},${w.negativeCallsCount},${w.quotesCount},${w.quotesTotalAmount.toFixed(3)},${w.convertedDealsCount},${w.convertedDealsAmount.toFixed(3)},${w.convertedDealsGovtFee.toFixed(3)},${w.convertedDealsProfit.toFixed(3)}`);
       });
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const link = document.createElement('a');
@@ -314,7 +329,10 @@ export const DailySalesSheetModal: React.FC<Props> = ({ isOpen, onClose, default
       text += `• *New Clients Connected:* ${t.newClientsConnectedCount}\n`;
       text += `• *Calls Made:* ${t.interactionsCount} (👍 ${t.positiveCallsCount} +ve / 👎 ${t.negativeCallsCount} -ve)\n`;
       text += `• *Quotes Issued:* ${t.quotesCount} (${t.quotesTotalAmount.toFixed(3)} OMR)\n`;
-      text += `• *Deals Won:* ${t.convertedDealsCount} (${t.convertedDealsAmount.toFixed(3)} OMR)\n\n`;
+      text += `• *Deals Won:* ${t.convertedDealsCount}\n`;
+      text += `• *Total Billed:* ${t.convertedDealsAmount.toFixed(3)} OMR\n`;
+      text += `• *Gov Fees Paid:* ${t.convertedDealsGovtFee.toFixed(3)} OMR\n`;
+      text += `• *Net Office Profit:* ${t.convertedDealsProfit.toFixed(3)} OMR (${t.profitMargin.toFixed(1)}% margin)\n\n`;
 
       text += `_Report generated via OSBIC Connect Management System_`;
       return text;

@@ -17,7 +17,7 @@ export const DailySalesSheetDocument = forwardRef<HTMLDivElement, Props>(({ data
   return (
     <div
       ref={ref}
-      className="bg-white text-black p-8 min-h-[1056px] w-[794px] max-w-full mx-auto shadow-2xl relative overflow-hidden font-sans text-[11px] leading-relaxed print:w-[210mm] print:min-h-[297mm] print:m-0 print:shadow-none print:p-8 print:text-black print:bg-white"
+      className="bg-white text-black p-6 sm:p-8 w-[794px] max-w-full mx-auto shadow-2xl relative overflow-hidden font-sans text-[11px] leading-relaxed print:w-[210mm] print:m-0 print:shadow-none print:p-2 print:text-black print:bg-white"
     >
       {/* ─── Header ─── */}
       <div className="flex justify-between items-start border-b-2 pb-4 mb-4" style={{ borderColor: themeColor }}>
@@ -348,14 +348,14 @@ export const DailySalesSheetDocument = forwardRef<HTMLDivElement, Props>(({ data
       </div>
 
       {/* ─── Sign-off Footer ─── */}
-      <div className="grid grid-cols-2 gap-8 pt-6 mt-6 border-t border-gray-300 text-[10px]">
+      <div className="grid grid-cols-2 gap-8 pt-3 mt-3 border-t border-gray-300 text-[10px] break-inside-avoid print:break-inside-avoid">
         <div>
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Sales Executive Sign-off:</p>
+          <p className="text-gray-500 font-bold uppercase text-[9px] mb-4">Sales Executive Sign-off:</p>
           <div className="border-b border-gray-400 w-48 mb-1" />
           <p className="font-bold text-gray-800">{data.employee.full_name}</p>
         </div>
         <div className="text-right">
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Branch Manager Review & Approval:</p>
+          <p className="text-gray-500 font-bold uppercase text-[9px] mb-4">Branch Manager Review & Approval:</p>
           <div className="border-b border-gray-400 w-48 ml-auto mb-1" />
           <p className="font-bold text-gray-800">Verified & Approved</p>
         </div>
@@ -383,7 +383,7 @@ export const WeeklySalesSheetDocument = forwardRef<HTMLDivElement, WeeklyProps>(
   return (
     <div
       ref={ref}
-      className="bg-white text-black p-8 min-h-[1056px] w-[794px] max-w-full mx-auto shadow-2xl relative overflow-hidden font-sans text-[11px] leading-relaxed print:w-[210mm] print:min-h-[297mm] print:m-0 print:shadow-none print:p-8 print:text-black print:bg-white"
+      className="bg-white text-black p-6 sm:p-8 w-[794px] max-w-full mx-auto shadow-2xl relative overflow-hidden font-sans text-[11px] leading-relaxed print:w-[210mm] print:m-0 print:shadow-none print:p-2 print:text-black print:bg-white"
     >
       {/* Header */}
       <div className="flex justify-between items-start border-b-2 pb-4 mb-4" style={{ borderColor: themeColor }}>
@@ -496,14 +496,14 @@ export const WeeklySalesSheetDocument = forwardRef<HTMLDivElement, WeeklyProps>(
       </div>
 
       {/* Sign-off Footer */}
-      <div className="grid grid-cols-2 gap-8 pt-6 mt-6 border-t border-gray-300 text-[10px]">
+      <div className="grid grid-cols-2 gap-8 pt-3 mt-3 border-t border-gray-300 text-[10px] break-inside-avoid print:break-inside-avoid">
         <div>
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Sales Executive Sign-off:</p>
+          <p className="text-gray-500 font-bold uppercase text-[9px] mb-4">Sales Executive Sign-off:</p>
           <div className="border-b border-gray-400 w-48 mb-1" />
           <p className="font-bold text-gray-800">{data.employee.full_name}</p>
         </div>
         <div className="text-right">
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Sales Lead Review &amp; Approval:</p>
+          <p className="text-gray-500 font-bold uppercase text-[9px] mb-4">Sales Lead Review &amp; Approval:</p>
           <div className="border-b border-gray-400 w-48 ml-auto mb-1" />
           <p className="font-bold text-gray-800">Verified &amp; Approved</p>
         </div>
@@ -529,23 +529,25 @@ export const MonthlySalesSheetDocument = forwardRef<HTMLDivElement, MonthlyProps
   const kpis = [
     { label: 'New Clients',     value: data.totals.newClientsConnectedCount, color: 'text-blue-700',    bg: 'bg-blue-50',    border: 'border-blue-200' },
     { label: 'Total Calls',     value: data.totals.interactionsCount,        color: 'text-indigo-700',  bg: 'bg-indigo-50',  border: 'border-indigo-200' },
-    { label: '✓ +ve Calls',    value: data.totals.positiveCallsCount,       color: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-200' },
-    { label: '✗ -ve Calls',    value: data.totals.negativeCallsCount,       color: 'text-red-600',     bg: 'bg-red-50',     border: 'border-red-200' },
     { label: 'Active Leads',    value: data.totals.positiveLeadsCount,       color: 'text-emerald-800', bg: 'bg-emerald-50', border: 'border-emerald-300' },
     { label: 'Lost Leads',      value: data.totals.negativeLeadsCount,       color: 'text-red-700',     bg: 'bg-red-50',     border: 'border-red-300' },
-    { label: 'Quoted',          value: data.totals.quotesCount,              color: 'text-amber-700',   bg: 'bg-amber-50',   border: 'border-amber-200' },
+    { label: 'Quotes Issued',   value: data.totals.quotesCount,              color: 'text-amber-700',   bg: 'bg-amber-50',   border: 'border-amber-200' },
     { label: 'Quote Value',     value: `OMR ${data.totals.quotesTotalAmount.toFixed(3)}`, color: 'text-amber-900', bg: 'bg-amber-50', border: 'border-amber-200', small: true },
     { label: 'Deals Won',       value: data.totals.convertedDealsCount,      color: 'text-violet-700',  bg: 'bg-violet-50',  border: 'border-violet-200' },
-    { label: 'Deal Revenue',    value: `OMR ${data.totals.convertedDealsAmount.toFixed(3)}`, color: 'text-violet-900', bg: 'bg-violet-50', border: 'border-violet-200', small: true },
+    { label: 'Total Billed',    value: `OMR ${data.totals.convertedDealsAmount.toFixed(3)}`, color: 'text-violet-900', bg: 'bg-violet-50', border: 'border-violet-200', small: true },
+    { label: 'Gov / Ministry',  value: `OMR ${(data.totals.convertedDealsGovtFee || 0).toFixed(3)}`, color: 'text-rose-700', bg: 'bg-rose-50', border: 'border-rose-200', small: true },
+    { label: 'Net Profit',      value: `OMR ${(data.totals.convertedDealsProfit || 0).toFixed(3)}`, color: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-300', small: true },
+    { label: 'Profit Margin',   value: `${(data.totals.profitMargin || 0).toFixed(1)}%`, color: 'text-emerald-800', bg: 'bg-emerald-50', border: 'border-emerald-200', small: true },
+    { label: 'Avg Deal Size',   value: `OMR ${(data.totals.avgDealSize || 0).toFixed(3)}`, color: 'text-indigo-900', bg: 'bg-indigo-50', border: 'border-indigo-200', small: true },
   ];
 
   return (
     <div
       ref={ref}
-      className="bg-white text-black p-8 min-h-[1056px] w-[794px] max-w-full mx-auto shadow-2xl font-sans text-[11px] leading-relaxed print:w-[210mm] print:min-h-[297mm] print:m-0 print:shadow-none print:p-8"
+      className="bg-white text-black p-6 sm:p-8 w-[794px] max-w-full mx-auto shadow-2xl font-sans text-[11px] leading-relaxed print:w-[210mm] print:m-0 print:shadow-none print:p-2"
     >
       {/* Header */}
-      <div className="flex justify-between items-start border-b-2 pb-4 mb-4" style={{ borderColor: themeColor }}>
+      <div className="flex justify-between items-start border-b-2 pb-2.5 mb-3" style={{ borderColor: themeColor }}>
         <div>
           <h1 className="text-3xl font-black tracking-widest uppercase" style={{ color: themeColor }}>OSBIC</h1>
           <p className="font-bold text-xs text-gray-800">OSBIC International LLC — Management System</p>
@@ -560,119 +562,124 @@ export const MonthlySalesSheetDocument = forwardRef<HTMLDivElement, MonthlyProps
       </div>
 
       {/* Info Bar */}
-      <div className="grid grid-cols-3 border border-purple-200 rounded mb-5 text-[10px]" style={{ backgroundColor: lightBg }}>
-        <div className="p-2.5 border-r border-purple-200">
+      <div className="grid grid-cols-3 border border-purple-200 rounded mb-3 text-[10px]" style={{ backgroundColor: lightBg }}>
+        <div className="p-2 border-r border-purple-200">
           <span className="text-[9px] font-bold uppercase tracking-wider text-gray-500 block">Sales Executive</span>
           <span className="font-bold text-gray-900 text-xs uppercase">{data.employee.full_name}</span>
         </div>
-        <div className="p-2.5 border-r border-purple-200">
+        <div className="p-2 border-r border-purple-200">
           <span className="text-[9px] font-bold uppercase tracking-wider text-gray-500 block">Branch Office</span>
           <span className="font-bold text-gray-900 text-xs uppercase">{data.employee.branch_name || 'Main Branch'}</span>
         </div>
-        <div className="p-2.5">
+        <div className="p-2">
           <span className="text-[9px] font-bold uppercase tracking-wider text-gray-500 block">Generated At</span>
           <span className="font-bold text-gray-900 text-xs">{format(new Date(), 'dd/MM/yyyy HH:mm')}</span>
         </div>
       </div>
 
-      {/* KPI Totals Grid */}
-      <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[9px] rounded-t" style={{ backgroundColor: themeColor }}>
-        Monthly Performance Summary — {data.monthLabel}
+      {/* KPI Totals Grid (6 cols x 2 rows = 12 cards) */}
+      <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[8.5px] rounded-t" style={{ backgroundColor: themeColor }}>
+        Monthly Performance &amp; Profit Summary — {data.monthLabel}
       </div>
-      <div className="grid grid-cols-5 border border-t-0 border-gray-200 mb-5">
+      <div className="grid grid-cols-6 border border-t-0 border-gray-200 mb-3">
         {kpis.map((kpi, i) => (
-          <div key={i} className={`p-2 text-center border-r border-gray-200 last:border-r-0 ${kpi.bg} ${i >= 5 ? 'border-t border-gray-200' : ''}`}>
-            <span className="text-[7px] font-bold uppercase tracking-wider text-gray-500 block">{kpi.label}</span>
-            <span className={`${'small' in kpi ? 'text-[9px]' : 'text-sm'} font-black ${kpi.color}`}>{kpi.value}</span>
+          <div key={i} className={`p-1.5 text-center border-r border-gray-200 last:border-r-0 ${kpi.bg} ${i >= 6 ? 'border-t border-gray-200' : ''}`}>
+            <span className="text-[7px] font-bold uppercase tracking-wider text-gray-500 block truncate">{kpi.label}</span>
+            <span className={`${'small' in kpi ? 'text-[8.5px]' : 'text-xs sm:text-sm'} font-black ${kpi.color}`}>{kpi.value}</span>
           </div>
         ))}
       </div>
 
       {/* Weekly Breakdown Table */}
-      <div className="mb-5">
-        <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[9px] rounded-t" style={{ backgroundColor: themeColor }}>
-          Week-by-Week Breakdown — {data.monthLabel}
+      <div className="mb-3">
+        <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[8.5px] rounded-t" style={{ backgroundColor: themeColor }}>
+          Week-by-Week Breakdown (Billed, Gov Fees &amp; Net Profit) — {data.monthLabel}
         </div>
-        <table className="w-full border border-gray-200 border-t-0 text-[9px] text-left">
+        <table className="w-full border border-gray-200 border-t-0 text-[8.5px] text-left">
           <thead className="bg-gray-100 font-bold text-gray-700">
             <tr>
-              <th className="p-1.5 border-b border-r">Period</th>
-              <th className="p-1.5 border-b border-r text-center">Dates</th>
-              <th className="p-1.5 border-b border-r text-center">New Clients</th>
-              <th className="p-1.5 border-b border-r text-center">Calls</th>
-              <th className="p-1.5 border-b border-r text-center text-emerald-700">✓ Pos</th>
-              <th className="p-1.5 border-b border-r text-center text-red-600">✗ Neg</th>
-              <th className="p-1.5 border-b border-r text-center">Quoted</th>
-              <th className="p-1.5 border-b border-r text-right">Quote Value</th>
-              <th className="p-1.5 border-b border-r text-center">Deals</th>
-              <th className="p-1.5 border-b text-right">Revenue</th>
+              <th className="p-1 border-b border-r">Period</th>
+              <th className="p-1 border-b border-r text-center">Dates</th>
+              <th className="p-1 border-b border-r text-center">New Clients</th>
+              <th className="p-1 border-b border-r text-center">Calls</th>
+              <th className="p-1 border-b border-r text-center text-emerald-700">✓ Pos</th>
+              <th className="p-1 border-b border-r text-center text-red-600">✗ Neg</th>
+              <th className="p-1 border-b border-r text-center">Quotes</th>
+              <th className="p-1 border-b border-r text-center">Deals</th>
+              <th className="p-1 border-b border-r text-right text-violet-800">Total Billed</th>
+              <th className="p-1 border-b border-r text-right text-rose-700">Gov Fee</th>
+              <th className="p-1 border-b text-right text-emerald-800">Net Profit</th>
             </tr>
           </thead>
           <tbody>
             {data.weeks.map((week, idx) => (
               <tr key={week.weekLabel} className={`border-b border-gray-100 ${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'}`}>
-                <td className="p-1.5 border-r font-bold text-gray-900">{week.weekLabel}</td>
-                <td className="p-1.5 border-r font-mono text-gray-600 text-center text-[8px]">
+                <td className="p-1 border-r font-bold text-gray-900">{week.weekLabel}</td>
+                <td className="p-1 border-r font-mono text-gray-600 text-center text-[7.5px]">
                   {format(new Date(week.weekStart + 'T00:00:00'), 'dd/MM')} – {format(new Date(week.weekEnd + 'T00:00:00'), 'dd/MM')}
                 </td>
-                <td className="p-1.5 border-r text-center font-bold text-blue-700">{week.newClientsConnectedCount || '—'}</td>
-                <td className="p-1.5 border-r text-center font-bold">{week.interactionsCount || '—'}</td>
-                <td className="p-1.5 border-r text-center font-bold text-emerald-700">{week.positiveCallsCount || '—'}</td>
-                <td className="p-1.5 border-r text-center font-bold text-red-600">{week.negativeCallsCount || '—'}</td>
-                <td className="p-1.5 border-r text-center font-bold text-amber-700">{week.quotesCount || '—'}</td>
-                <td className="p-1.5 border-r text-right font-mono">
-                  {week.quotesTotalAmount > 0 ? `OMR ${week.quotesTotalAmount.toFixed(3)}` : '—'}
-                </td>
-                <td className="p-1.5 border-r text-center font-bold text-violet-700">{week.convertedDealsCount || '—'}</td>
-                <td className="p-1.5 text-right font-mono font-bold text-violet-800">
+                <td className="p-1 border-r text-center font-bold text-blue-700">{week.newClientsConnectedCount || '—'}</td>
+                <td className="p-1 border-r text-center font-bold">{week.interactionsCount || '—'}</td>
+                <td className="p-1 border-r text-center font-bold text-emerald-700">{week.positiveCallsCount || '—'}</td>
+                <td className="p-1 border-r text-center font-bold text-red-600">{week.negativeCallsCount || '—'}</td>
+                <td className="p-1 border-r text-center font-bold text-amber-700">{week.quotesCount || '—'}</td>
+                <td className="p-1 border-r text-center font-bold text-violet-700">{week.convertedDealsCount || '—'}</td>
+                <td className="p-1 border-r text-right font-mono font-bold text-violet-800">
                   {week.convertedDealsAmount > 0 ? `OMR ${week.convertedDealsAmount.toFixed(3)}` : '—'}
+                </td>
+                <td className="p-1 border-r text-right font-mono text-rose-700">
+                  {(week.convertedDealsGovtFee || 0) > 0 ? `OMR ${week.convertedDealsGovtFee.toFixed(3)}` : '—'}
+                </td>
+                <td className="p-1 text-right font-mono font-bold text-emerald-800">
+                  {(week.convertedDealsProfit || 0) > 0 ? `OMR ${week.convertedDealsProfit.toFixed(3)}` : '—'}
                 </td>
               </tr>
             ))}
             {/* Totals Row */}
             <tr className="bg-purple-100 font-black border-t-2 border-purple-400">
-              <td className="p-1.5 border-r" colSpan={2}>MONTHLY TOTAL</td>
-              <td className="p-1.5 border-r text-center text-blue-700">{data.totals.newClientsConnectedCount}</td>
-              <td className="p-1.5 border-r text-center">{data.totals.interactionsCount}</td>
-              <td className="p-1.5 border-r text-center text-emerald-700">{data.totals.positiveCallsCount}</td>
-              <td className="p-1.5 border-r text-center text-red-600">{data.totals.negativeCallsCount}</td>
-              <td className="p-1.5 border-r text-center text-amber-700">{data.totals.quotesCount}</td>
-              <td className="p-1.5 border-r text-right font-mono">OMR {data.totals.quotesTotalAmount.toFixed(3)}</td>
-              <td className="p-1.5 border-r text-center text-violet-700">{data.totals.convertedDealsCount}</td>
-              <td className="p-1.5 text-right font-mono text-violet-800">OMR {data.totals.convertedDealsAmount.toFixed(3)}</td>
+              <td className="p-1 border-r" colSpan={2}>MONTHLY TOTAL</td>
+              <td className="p-1 border-r text-center text-blue-700">{data.totals.newClientsConnectedCount}</td>
+              <td className="p-1 border-r text-center">{data.totals.interactionsCount}</td>
+              <td className="p-1 border-r text-center text-emerald-700">{data.totals.positiveCallsCount}</td>
+              <td className="p-1 border-r text-center text-red-600">{data.totals.negativeCallsCount}</td>
+              <td className="p-1 border-r text-center text-amber-700">{data.totals.quotesCount}</td>
+              <td className="p-1 border-r text-center text-violet-700">{data.totals.convertedDealsCount}</td>
+              <td className="p-1 border-r text-right font-mono text-violet-800">OMR {data.totals.convertedDealsAmount.toFixed(3)}</td>
+              <td className="p-1 border-r text-right font-mono text-rose-700">OMR {(data.totals.convertedDealsGovtFee || 0).toFixed(3)}</td>
+              <td className="p-1 text-right font-mono text-emerald-800">OMR {(data.totals.convertedDealsProfit || 0).toFixed(3)}</td>
             </tr>
           </tbody>
         </table>
       </div>
 
       {/* Lead Pipeline Snapshot */}
-      <div className="mb-5">
-        <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[9px] rounded-t" style={{ backgroundColor: themeColor }}>
+      <div className="mb-3">
+        <div className="py-1 px-2.5 font-bold text-white uppercase tracking-wider text-[8.5px] rounded-t" style={{ backgroundColor: themeColor }}>
           Lead Pipeline Snapshot (as of today)
         </div>
         <div className="grid grid-cols-2 border border-t-0 border-gray-200">
-          <div className="p-3 border-r border-gray-200 bg-emerald-50">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 block mb-1">✓ Active / Positive Leads (interested → converted)</span>
-            <span className="text-3xl font-black text-emerald-700">{data.totals.positiveLeadsCount}</span>
-            <span className="text-[9px] text-emerald-600 block mt-1">Leads in interested, qualified, quoted, negotiating or converted stages</span>
+          <div className="p-2 border-r border-gray-200 bg-emerald-50">
+            <span className="text-[8px] font-bold uppercase tracking-wider text-emerald-700 block mb-0.5">✓ Active / Positive Leads (interested → converted)</span>
+            <span className="text-2xl font-black text-emerald-700">{data.totals.positiveLeadsCount}</span>
+            <span className="text-[8px] text-emerald-600 block mt-0.5">Leads in interested, qualified, quoted, negotiating or converted stages</span>
           </div>
-          <div className="p-3 bg-red-50">
-            <span className="text-[9px] font-bold uppercase tracking-wider text-red-600 block mb-1">✗ Negative Leads (lost / cancelled)</span>
-            <span className="text-3xl font-black text-red-600">{data.totals.negativeLeadsCount}</span>
-            <span className="text-[9px] text-red-500 block mt-1">Leads marked as lost or cancelled</span>
+          <div className="p-2 bg-red-50">
+            <span className="text-[8px] font-bold uppercase tracking-wider text-red-600 block mb-0.5">✗ Negative Leads (lost / cancelled)</span>
+            <span className="text-2xl font-black text-red-600">{data.totals.negativeLeadsCount}</span>
+            <span className="text-[8px] text-red-500 block mt-0.5">Leads marked as lost or cancelled</span>
           </div>
         </div>
       </div>
 
       {/* Sign-off */}
-      <div className="grid grid-cols-2 gap-8 pt-6 mt-6 border-t border-gray-300 text-[10px]">
+      <div className="grid grid-cols-2 gap-8 pt-3 mt-3 border-t border-gray-300 text-[10px] break-inside-avoid print:break-inside-avoid">
         <div>
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Sales Executive Sign-off:</p>
+          <p className="text-gray-500 font-bold uppercase text-[8.5px] mb-4">Sales Executive Sign-off:</p>
           <div className="border-b border-gray-400 w-48 mb-1" />
           <p className="font-bold text-gray-800">{data.employee.full_name}</p>
         </div>
         <div className="text-right">
-          <p className="text-gray-500 font-bold uppercase text-[9px] mb-8">Sales Lead Review &amp; Approval:</p>
+          <p className="text-gray-500 font-bold uppercase text-[8.5px] mb-4">Sales Lead Review &amp; Approval:</p>
           <div className="border-b border-gray-400 w-48 ml-auto mb-1" />
           <p className="font-bold text-gray-800">Verified &amp; Approved</p>
         </div>

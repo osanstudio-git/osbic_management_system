@@ -1035,7 +1035,9 @@ export interface MonthlyWeekData {
   quotesCount: number;
   quotesTotalAmount: number;
   convertedDealsCount: number;
-  convertedDealsAmount: number;
+  convertedDealsAmount: number;   // Gross Billed (Total Fee)
+  convertedDealsGovtFee: number;  // Ministry / Government Fee
+  convertedDealsProfit: number;   // Net Office Profit (Work Fee)
 }
 
 export interface MonthlySalesSheetData {
@@ -1059,7 +1061,11 @@ export interface MonthlySalesSheetData {
     quotesCount: number;
     quotesTotalAmount: number;
     convertedDealsCount: number;
-    convertedDealsAmount: number;
+    convertedDealsAmount: number;   // Gross Billed
+    convertedDealsGovtFee: number;  // Government Fees
+    convertedDealsProfit: number;   // Net Profit
+    profitMargin: number;           // Margin %
+    avgDealSize: number;            // Avg Deal Size (OMR)
   };
 }
 
@@ -1096,8 +1102,8 @@ export const useMonthlySalesSheetData = (employeeId?: string, monthYear?: string
         supabase.from('leads').select('*, lead_sources:source_id(name)').eq('assigned_to', employeeId!).gte('created_at', startIso).lte('created_at', endIso).order('created_at', { ascending: false }),
         supabase.from('lead_interactions').select('*, lead:leads!lead_id(id, contact_name, company_name)').eq('employee_id', employeeId!).gte('created_at', startIso).lte('created_at', endIso).order('created_at', { ascending: false }),
         supabase.from('invoices').select('id, total_amount, created_at').eq('type', 'quotation').or(`employee_id.eq.${employeeId},metadata->>prepared_by_employee_id.eq.${employeeId}`).gte('created_at', startIso).lte('created_at', endIso).order('created_at', { ascending: false }),
-        supabase.from('leads').select('id, contact_name, company_name, converted_at, converted_job:jobs!converted_job_id(job_code, total_fee, service_name)').eq('assigned_to', employeeId!).eq('status', 'converted').gte('converted_at', startIso).lte('converted_at', endIso),
-        supabase.from('jobs').select('id, job_code, total_fee, created_at').eq('sales_employee_id', employeeId!).gte('created_at', startIso).lte('created_at', endIso),
+        supabase.from('leads').select('id, contact_name, company_name, converted_at, converted_job_id, converted_job:jobs!converted_job_id(id, job_code, total_fee, work_fee, ministry_fee, service_name)').eq('assigned_to', employeeId!).eq('status', 'converted').gte('converted_at', startIso).lte('converted_at', endIso),
+        supabase.from('jobs').select('id, job_code, total_fee, work_fee, ministry_fee, created_at').eq('sales_employee_id', employeeId!).gte('created_at', startIso).lte('created_at', endIso),
         supabase.from('leads').select('id, status').eq('assigned_to', employeeId!),
       ]);
 
@@ -1132,9 +1138,32 @@ export const useMonthlySalesSheetData = (employeeId?: string, monthYear?: string
         const wConvLeads = (convertedLeadsRes.data || []).filter((l: any) => l.converted_at && inWeek(l.converted_at));
         const wConvJobs = (convertedJobsRes.data || []).filter((j: any) => inWeek(j.created_at));
 
-        const dealAmount =
-          wConvLeads.reduce((s: number, l: any) => s + Number(l.converted_job?.total_fee || 0), 0) +
-          wConvJobs.filter((j: any) => !wConvLeads.some((l: any) => l.converted_job?.id === j.id)).reduce((s: number, j: any) => s + Number(j.total_fee || 0), 0);
+        // Aggregate deals with full deduplication and gov/profit breakdown
+        const seenJobIds = new Set<string>();
+        const weekDeals: { id: string; totalFee: number; govtFee: number; profit: number }[] = [];
+
+        wConvLeads.forEach((l: any) => {
+          const jId = l.converted_job?.id || l.converted_job_id;
+          if (jId) seenJobIds.add(jId);
+          const totalFee = Number(l.converted_job?.total_fee || 0);
+          const govtFee = Number(l.converted_job?.ministry_fee || 0);
+          const profit = Number(l.converted_job?.work_fee ?? Math.max(0, totalFee - govtFee));
+          weekDeals.push({ id: jId || l.id, totalFee, govtFee, profit });
+        });
+
+        wConvJobs.forEach((j: any) => {
+          if (!seenJobIds.has(j.id)) {
+            seenJobIds.add(j.id);
+            const totalFee = Number(j.total_fee || 0);
+            const govtFee = Number(j.ministry_fee || 0);
+            const profit = Number(j.work_fee ?? Math.max(0, totalFee - govtFee));
+            weekDeals.push({ id: j.id, totalFee, govtFee, profit });
+          }
+        });
+
+        const dealAmount = weekDeals.reduce((s, d) => s + d.totalFee, 0);
+        const dealGovtFee = weekDeals.reduce((s, d) => s + d.govtFee, 0);
+        const dealProfit = weekDeals.reduce((s, d) => s + d.profit, 0);
 
         weeks.push({
           weekLabel: `Week ${weekNum}`,
@@ -1147,8 +1176,10 @@ export const useMonthlySalesSheetData = (employeeId?: string, monthYear?: string
           negativeCallsCount: wInteractions.filter((i: any) => i.outcome_type === 'negative').length,
           quotesCount: wQuotes.length,
           quotesTotalAmount: wQuotes.reduce((s: number, q: any) => s + Number(q.total_amount || 0), 0),
-          convertedDealsCount: wConvLeads.length + wConvJobs.filter((j: any) => !wConvLeads.some((l: any) => l.converted_job_id === j.id)).length,
+          convertedDealsCount: weekDeals.length,
           convertedDealsAmount: dealAmount,
+          convertedDealsGovtFee: dealGovtFee,
+          convertedDealsProfit: dealProfit,
         });
 
         cursor.setDate(cursor.getDate() + 7);
@@ -1167,11 +1198,23 @@ export const useMonthlySalesSheetData = (employeeId?: string, monthYear?: string
         quotesTotalAmount: acc.quotesTotalAmount + w.quotesTotalAmount,
         convertedDealsCount: acc.convertedDealsCount + w.convertedDealsCount,
         convertedDealsAmount: acc.convertedDealsAmount + w.convertedDealsAmount,
+        convertedDealsGovtFee: acc.convertedDealsGovtFee + w.convertedDealsGovtFee,
+        convertedDealsProfit: acc.convertedDealsProfit + w.convertedDealsProfit,
+        profitMargin: 0,
+        avgDealSize: 0,
       }), {
         newLeadsCount: 0, newClientsConnectedCount: 0, interactionsCount: 0,
         positiveCallsCount: 0, negativeCallsCount: 0, positiveLeadsCount, negativeLeadsCount,
         quotesCount: 0, quotesTotalAmount: 0, convertedDealsCount: 0, convertedDealsAmount: 0,
+        convertedDealsGovtFee: 0, convertedDealsProfit: 0, profitMargin: 0, avgDealSize: 0,
       });
+
+      totals.profitMargin = totals.convertedDealsAmount > 0
+        ? Number(((totals.convertedDealsProfit / totals.convertedDealsAmount) * 100).toFixed(1))
+        : 0;
+      totals.avgDealSize = totals.convertedDealsCount > 0
+        ? Number((totals.convertedDealsAmount / totals.convertedDealsCount).toFixed(3))
+        : 0;
 
       return { monthYear: monthYear!, monthLabel, employee, weeks, totals };
     }
