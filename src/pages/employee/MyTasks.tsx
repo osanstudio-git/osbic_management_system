@@ -21,6 +21,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { TaskAssignmentBriefing } from '../../components/employee/TaskAssignmentBriefing';
 import { LogCompletedWorkModal } from '../../components/employee/LogCompletedWorkModal';
+import { DownloadOpsReportModal } from '../../components/employee/DownloadOpsReportModal';
 
 // ─── Status Config ─────────────────────────────────────────────────────────────
 
@@ -1327,6 +1328,7 @@ const MyTasks: React.FC = () => {
   const [briefingJobId, setBriefingJobId] = useState<string | null>(null);
   const [briefingServiceId, setBriefingServiceId] = useState<string | null>(null);
   const [isLogCompletedModalOpen, setIsLogCompletedModalOpen] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const { t, i18n } = useTranslation();
   const isRtl = i18n.dir() === 'rtl';
 
@@ -1614,6 +1616,14 @@ const MyTasks: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            onClick={() => setIsReportModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 border border-primary/20 text-primary hover:bg-primary/20 text-xs font-bold transition-all shadow-sm"
+            title={isRtl ? 'تحميل وتصدير تقرير إنجازاتي الأسبوعي أو الشهري' : 'Download personal weekly or monthly ops performance report'}
+          >
+            <Download size={14} />
+            <span>{isRtl ? 'تقرير إنجازاتي' : 'My Report'}</span>
+          </button>
           <button
             onClick={() => setIsLogCompletedModalOpen(true)}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20 text-xs font-bold transition-all shadow-sm"
@@ -1917,6 +1927,16 @@ const MyTasks: React.FC = () => {
                   <LayoutGrid size={14} />
                 </button>
               </div>
+
+              {/* Export Done Report Button */}
+              <button
+                onClick={() => setIsReportModalOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20 transition-all shrink-0"
+                title={isRtl ? 'تصدير تقرير الإنجاز (Excel / PDF)' : 'Export performance report (Excel / PDF)'}
+              >
+                <Download size={13} />
+                <span>{isRtl ? 'تصدير التقرير' : 'Export Report'}</span>
+              </button>
             </div>
           </div>
 
@@ -2306,6 +2326,16 @@ const MyTasks: React.FC = () => {
         isOpen={isLogCompletedModalOpen}
         onClose={() => setIsLogCompletedModalOpen(false)}
         onSuccess={refetch}
+      />
+
+      {/* Download Personal Ops Performance Report Modal */}
+      <DownloadOpsReportModal
+        isOpen={isReportModalOpen}
+        onClose={() => setIsReportModalOpen(false)}
+        tasks={tasks}
+        employeeName={profile?.full_name || 'Operations Specialist'}
+        employeeCode={profile?.employee_code || undefined}
+        branchName={profile?.branch?.name || undefined}
       />
     </div>
   );
