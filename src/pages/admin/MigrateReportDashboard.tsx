@@ -2,26 +2,31 @@ import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Globe, Crown, Plane, DollarSign, Users, Building2, TrendingUp,
-  ShieldCheck, FileText, CheckCircle2, AlertTriangle, AlertCircle,
-  Calendar, Search, Filter, ArrowUpRight, Clock, MapPin, Ticket,
-  Download, RefreshCw, ChevronRight, Eye, Briefcase, MessageSquare, Phone
+  FileText, CheckCircle2, AlertTriangle, AlertCircle,
+  Calendar, Search, Filter, ArrowUpRight, Clock, MapPin,
+  Download, RefreshCw, ChevronRight, Eye, MessageSquare, Phone,
+  FileSpreadsheet, Receipt, ArrowRight, ShieldCheck, Wallet
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
-import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, subDays } from 'date-fns';
+import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { AddMigrateJobModal } from '../../components/employee/AddMigrateJobModal';
+import AccountsNavHeader from '../../components/employee/accounts/AccountsNavHeader';
+import { downloadInvoice, downloadReceipt } from '../../utils/invoiceGenerator';
 
 export default function MigrateReportDashboard() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'overview' | 'golden' | 'global' | 'attribution'>('overview');
+  const isAdmin = window.location.pathname.startsWith('/admin');
+  const basePath = isAdmin ? '/admin' : '/employee';
+
+  const [activeTab, setActiveTab] = useState<'all' | 'golden' | 'global' | 'attribution'>('all');
   const [timePreset, setTimePreset] = useState<'all' | 'month' | 'week' | 'today'>('month');
   const [searchQuery, setSearchQuery] = useState('');
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [addModalCategory, setAddModalCategory] = useState<'golden_visa' | 'global_visa'>('golden_visa');
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'partial' | 'unpaid'>('all');
 
-  const openWhatsApp = (phone?: string, name?: string) => {
+  const openWhatsApp = (phone?: string, name?: string, jobCode?: string, dueAmount?: number) => {
     if (!phone) {
       toast.error('No phone number available');
       return;
@@ -35,23 +40,11 @@ export default function MigrateReportDashboard() {
     if (cleanPhone.length === 8) cleanPhone = '968' + cleanPhone;
     else if (cleanPhone.length === 9 && cleanPhone.startsWith('0')) cleanPhone = '968' + cleanPhone.slice(1);
 
-    const message = encodeURIComponent(`Hello ${name || 'Sir/Madam'}, greeting from OSBIC MIGRATE (Golden & Global Visa Division). How can we assist you today?`);
+    const message = (dueAmount && dueAmount > 0)
+      ? encodeURIComponent(`Dear ${name || 'Client'},\nThis is a friendly reminder from OSBIC Accounts regarding Job ${jobCode || ''}.\nOutstanding Balance: ${dueAmount.toFixed(3)} OMR.\nPlease contact us to arrange final payment.\nThank you!`)
+      : encodeURIComponent(`Hello ${name || 'Sir/Madam'},\nGreeting from OSBIC Accounts regarding Job ${jobCode || ''}.\nYour file details and payment receipts are available. Please let us know if you need any assistance.\nThank you!`);
+
     window.open(`https://api.whatsapp.com/send?phone=${cleanPhone}&text=${message}`, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleUpdateJobField = async (jobId: string, updates: Record<string, any>) => {
-    try {
-      const { error } = await supabase
-        .from('jobs')
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq('id', jobId);
-
-      if (error) throw error;
-      toast.success('Updated');
-      refetch();
-    } catch (err: any) {
-      toast.error(err.message || 'Update failed');
-    }
   };
 
   // Fetch all Migrate division jobs
@@ -73,7 +66,6 @@ export default function MigrateReportDashboard() {
 
       if (error) {
         console.warn('Fallback fetching migrate jobs:', error);
-        // Fallback search by service name if columns are still syncing
         const { data: fallbackData } = await supabase
           .from('jobs')
           .select(`
@@ -98,19 +90,39 @@ export default function MigrateReportDashboard() {
     }
   });
 
-  // Filter by Timeframe
+  // Filter by Timeframe, Search, and Branch
   const filteredJobs = useMemo(() => {
     return allJobs.filter((job: any) => {
+      // Branch filter
+      if (selectedBranchId) {
+        const matchesBranch = job.branch_id === selectedBranchId || job.sales_rep?.branch_id === selectedBranchId;
+        if (!matchesBranch) return false;
+      }
+
+      // Search query
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const clientName = (job.client?.full_name || '').toLowerCase();
+        const clientPhone = (job.client?.phone || '').toLowerCase();
         const jobCode = (job.job_code || '').toLowerCase();
         const country = (job.destination_country || '').toLowerCase();
-        if (!clientName.includes(query) && !jobCode.includes(query) && !country.includes(query)) {
+        const route = (job.golden_route || '').toLowerCase();
+        if (!clientName.includes(query) && !clientPhone.includes(query) && !jobCode.includes(query) && !country.includes(query) && !route.includes(query)) {
           return false;
         }
       }
 
+      // Payment filter
+      if (paymentFilter !== 'all') {
+        const total = Number(job.total_fee) || 0;
+        const paid = Number(job.advance_amount) || 0;
+        const due = Math.max(0, Number(job.remaining_amount) || (total - paid));
+        if (paymentFilter === 'paid' && (due > 0 || paid === 0)) return false;
+        if (paymentFilter === 'partial' && (paid === 0 || due === 0)) return false;
+        if (paymentFilter === 'unpaid' && paid > 0) return false;
+      }
+
+      // Timeframe filter
       if (timePreset === 'all') return true;
 
       const created = new Date(job.created_at);
@@ -132,7 +144,7 @@ export default function MigrateReportDashboard() {
 
       return true;
     });
-  }, [allJobs, timePreset, searchQuery]);
+  }, [allJobs, timePreset, searchQuery, selectedBranchId, paymentFilter]);
 
   // Golden vs Global datasets
   const goldenJobs = useMemo(() => {
@@ -154,13 +166,34 @@ export default function MigrateReportDashboard() {
     );
   }, [filteredJobs, goldenJobs]);
 
-  // High-level KPI aggregations
+  // High-level Financial KPIs
   const totalBilled = filteredJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
   const totalVerifiedPaid = filteredJobs.reduce((sum, j) => sum + (Number(j.advance_amount) || 0), 0);
   const totalOutstanding = filteredJobs.reduce((sum, j) => sum + Math.max(0, Number(j.remaining_amount) || 0), 0);
 
-  const goldenRevenue = goldenJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
-  const globalRevenue = globalJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
+  const goldenBilled = goldenJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
+  const goldenPaid = goldenJobs.reduce((sum, j) => sum + (Number(j.advance_amount) || 0), 0);
+  const goldenDue = goldenJobs.reduce((sum, j) => sum + Math.max(0, Number(j.remaining_amount) || 0), 0);
+
+  const globalBilled = globalJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
+  const globalPaid = globalJobs.reduce((sum, j) => sum + (Number(j.advance_amount) || 0), 0);
+  const globalDue = globalJobs.reduce((sum, j) => sum + Math.max(0, Number(j.remaining_amount) || 0), 0);
+
+  // Status segmentation
+  const paidInFullJobs = filteredJobs.filter((j: any) => {
+    const total = Number(j.total_fee) || 0;
+    const paid = Number(j.advance_amount) || 0;
+    return total > 0 && paid >= total;
+  });
+  const partialJobs = filteredJobs.filter((j: any) => {
+    const total = Number(j.total_fee) || 0;
+    const paid = Number(j.advance_amount) || 0;
+    const due = Math.max(0, Number(j.remaining_amount) || (total - paid));
+    return paid > 0 && due > 0;
+  });
+  const unpaidJobs = filteredJobs.filter((j: any) => (Number(j.advance_amount) || 0) === 0);
+
+  const collectionRate = totalBilled > 0 ? ((totalVerifiedPaid / totalBilled) * 100).toFixed(1) : '0';
 
   // Lead Attribution & Branch Referral Aggregation
   const attributionData = useMemo(() => {
@@ -200,62 +233,123 @@ export default function MigrateReportDashboard() {
     };
   }, [filteredJobs]);
 
+  // Export Sales Report to CSV
+  const handleExportCSV = () => {
+    if (filteredJobs.length === 0) {
+      toast.error('No sales records to export');
+      return;
+    }
+
+    const headers = [
+      'Job Code',
+      'Date',
+      'Client / Investor',
+      'Phone',
+      'Category',
+      'Route / Destination',
+      'Referring Branch',
+      'Sales Representative',
+      'Total Billed (OMR)',
+      'Collected Paid (OMR)',
+      'Balance Due (OMR)',
+      'Payment Status'
+    ];
+
+    const rows = filteredJobs.map((j: any) => {
+      const isGolden = j.migrate_category === 'golden_visa' || j.golden_route;
+      const category = isGolden ? 'Golden Visa' : 'Global Tourist Visa';
+      const detail = isGolden
+        ? (j.golden_route ? j.golden_route.replace(/_/g, ' ') : 'Golden Investor')
+        : (j.destination_country || 'Global Tourist');
+
+      const total = Number(j.total_fee) || 0;
+      const paid = Number(j.advance_amount) || 0;
+      const due = Math.max(0, Number(j.remaining_amount) || (total - paid));
+      let status = 'Unpaid';
+      if (paid >= total && total > 0) status = 'Paid in Full';
+      else if (paid > 0) status = 'Partial Deposit';
+
+      return [
+        `"${j.job_code || ''}"`,
+        `"${j.created_at ? format(new Date(j.created_at), 'yyyy-MM-dd') : ''}"`,
+        `"${(j.client?.full_name || 'Client').replace(/"/g, '""')}"`,
+        `"${j.client?.phone || ''}"`,
+        `"${category}"`,
+        `"${detail.replace(/"/g, '""')}"`,
+        `"${(j.sales_rep?.branches?.name || j.branch?.name || 'Central Migrate Office').replace(/"/g, '""')}"`,
+        `"${(j.sales_rep?.full_name || '').replace(/"/g, '""')}"`,
+        total.toFixed(3),
+        paid.toFixed(3),
+        due.toFixed(3),
+        `"${status}"`
+      ].join(',');
+    });
+
+    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `OSBIC_Migrate_Sales_Report_${format(new Date(), 'yyyyMMdd_HHmm')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success('Sales report exported to CSV');
+  };
+
+  const renderPaymentBadge = (total: number, paid: number, due: number) => {
+    if (total > 0 && paid >= total) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+          Paid in Full
+        </span>
+      );
+    }
+    if (paid > 0) {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-400 border border-amber-500/30">
+          Deposit ({paid.toFixed(3)})
+        </span>
+      );
+    }
+    return (
+      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-500/15 text-rose-400 border border-rose-500/30">
+        Unpaid
+      </span>
+    );
+  };
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 via-yellow-400 to-sky-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/10 shrink-0">
-            <Globe size={26} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400">
-                EXECUTIVE DIVISION REPORT
-              </span>
-              <span className="text-xs text-muted-foreground">Centralized Operations Hub</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-syne font-bold text-foreground mt-0.5">
-              OSBIC MIGRATE • Golden & Global Visas
-            </h1>
-          </div>
-        </div>
+      {/* Accounts Navigation Suite */}
+      <AccountsNavHeader
+        title="OSBIC Migrate Sales & Financial Reports"
+        description="Master sales reporting, client payment verification, and branch revenue attribution for the Migrate division"
+        selectedBranchId={selectedBranchId}
+        onBranchChange={setSelectedBranchId}
+      >
+        <button
+          type="button"
+          onClick={handleExportCSV}
+          className="px-3.5 py-1.5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold flex items-center gap-1.5 shadow-md shadow-primary/20 transition-all active:scale-95"
+          title="Export Filtered Sales Report to CSV"
+        >
+          <Download size={14} />
+          <span>Export Sales CSV</span>
+        </button>
+      </AccountsNavHeader>
 
-        {/* Timeframe & Action Buttons */}
+      {/* Control Bar: Timeframe, Search, and Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-card border border-border p-4 rounded-3xl shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Action Buttons to Add Migrate Files */}
-          <button
-            type="button"
-            onClick={() => {
-              setAddModalCategory('golden_visa');
-              setIsAddModalOpen(true);
-            }}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95"
-          >
-            <Crown size={14} />
-            <span>+ New Golden Visa</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAddModalCategory('global_visa');
-              setIsAddModalOpen(true);
-            }}
-            className="px-3.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95"
-          >
-            <Plane size={14} />
-            <span>+ New Global Visa</span>
-          </button>
-
-          <div className="bg-card border border-border p-1 rounded-xl flex items-center gap-1 text-xs font-semibold">
+          {/* Timeframe Presets */}
+          <div className="bg-muted/40 border border-border p-1 rounded-2xl flex items-center gap-1 text-xs font-semibold">
             {(['month', 'week', 'today', 'all'] as const).map((preset) => (
               <button
                 key={preset}
                 onClick={() => setTimePreset(preset)}
-                className={`px-3 py-1.5 rounded-lg capitalize transition-all ${
+                className={`px-3 py-1.5 rounded-xl capitalize transition-all ${
                   timePreset === preset
-                    ? 'bg-primary text-primary-foreground font-bold shadow-sm'
+                    ? 'bg-primary text-primary-foreground font-black shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -264,9 +358,45 @@ export default function MigrateReportDashboard() {
             ))}
           </div>
 
+          {/* Payment Status Quick Filter */}
+          <div className="flex items-center gap-1 bg-muted/40 border border-border p-1 rounded-2xl text-xs font-semibold">
+            {[
+              { id: 'all', label: 'All Payments' },
+              { id: 'paid', label: 'Paid in Full' },
+              { id: 'partial', label: 'Partial Deposit' },
+              { id: 'unpaid', label: 'Unpaid / Due' }
+            ].map((pf) => (
+              <button
+                key={pf.id}
+                onClick={() => setPaymentFilter(pf.id as any)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] transition-all ${
+                  paymentFilter === pf.id
+                    ? 'bg-card text-foreground font-bold shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {pf.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Search Box */}
+          <div className="relative min-w-[220px]">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              placeholder="Search investor, code, country..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-background border border-border rounded-xl pl-9 pr-3 py-1.5 text-xs text-foreground focus:border-primary outline-none"
+            />
+          </div>
+
           <button
             onClick={() => refetch()}
-            className="p-2.5 rounded-xl border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            className="p-2.5 rounded-xl border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             title="Refresh Data"
           >
             <RefreshCw size={15} className={isRefetching ? 'animate-spin' : ''} />
@@ -274,76 +404,65 @@ export default function MigrateReportDashboard() {
         </div>
       </div>
 
-      {/* 4 Executive KPI Cards */}
+      {/* 4 Financial Sales KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Migrate Division Billed */}
-        <div className="bg-card border border-border/70 rounded-2xl p-5 shadow-sm space-y-1">
+        <div className="bg-card border border-border/70 rounded-3xl p-5 shadow-sm space-y-2">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[10px] font-bold uppercase tracking-widest">Total Migrate Billed</span>
+            <span className="text-[10px] font-black uppercase tracking-widest text-primary">Total Migrate Billed</span>
             <DollarSign size={16} className="text-primary" />
           </div>
           <p className="text-2xl font-mono font-bold text-foreground">
             {totalBilled.toFixed(3)} <span className="text-xs font-normal opacity-50">OMR</span>
           </p>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
-            <span>Collected: {totalVerifiedPaid.toFixed(3)}</span>
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+            <span className="text-emerald-400 font-semibold">Collected: {totalVerifiedPaid.toFixed(3)}</span>
             <span className="text-amber-400 font-semibold">Due: {totalOutstanding.toFixed(3)}</span>
           </div>
         </div>
 
-        {/* Card 2: Golden Visa Revenue */}
-        <div 
-          onClick={() => navigate(`${window.location.pathname.startsWith('/admin') ? '/admin' : '/employee'}/golden-visa`)}
-          className="bg-card border border-amber-500/30 rounded-2xl p-5 shadow-sm space-y-1 bg-amber-500/[0.02] cursor-pointer hover:border-amber-500/60 transition-all hover:bg-amber-500/[0.05] group"
-        >
+        {/* Card 2: Golden Visa Sales */}
+        <div className="bg-card border border-amber-500/30 rounded-3xl p-5 shadow-sm space-y-2 bg-amber-500/[0.02]">
           <div className="flex items-center justify-between text-amber-400">
-            <span className="text-[10px] font-bold uppercase tracking-widest">Golden Visa (Invest Oman)</span>
-            <div className="flex items-center gap-1">
-              <span className="text-[10px] text-amber-400/80 font-medium opacity-0 group-hover:opacity-100 transition-opacity">Open Desk →</span>
-              <Crown size={16} />
-            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest">Golden Visa Sales</span>
+            <Crown size={16} />
           </div>
           <p className="text-2xl font-mono font-bold text-amber-400">
-            {goldenRevenue.toFixed(3)} <span className="text-xs font-normal opacity-50">OMR</span>
+            {goldenBilled.toFixed(3)} <span className="text-xs font-normal opacity-50">OMR</span>
           </p>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/50">
             <span>{goldenJobs.length} Investor Files</span>
-            <span className="text-emerald-400 font-bold">10-Year Resident</span>
+            <span className="text-amber-400 font-semibold">Due: {goldenDue.toFixed(3)}</span>
           </div>
         </div>
 
-        {/* Card 3: Global Tourist Visa Revenue */}
-        <div 
-          onClick={() => navigate(`${window.location.pathname.startsWith('/admin') ? '/admin' : '/employee'}/global-visa`)}
-          className="bg-card border border-sky-500/30 rounded-2xl p-5 shadow-sm space-y-1 bg-sky-500/[0.02] cursor-pointer hover:border-sky-500/60 transition-all hover:bg-sky-500/[0.05] group"
-        >
+        {/* Card 3: Global Tourist Visa Sales */}
+        <div className="bg-card border border-sky-500/30 rounded-3xl p-5 shadow-sm space-y-2 bg-sky-500/[0.02]">
           <div className="flex items-center justify-between text-sky-400">
-            <span className="text-[10px] font-bold uppercase tracking-widest">Global Tourist Visas</span>
-            <div className="flex items-center gap-1">
-              <span className="text-[10px] text-sky-400/80 font-medium opacity-0 group-hover:opacity-100 transition-opacity">Open Desk →</span>
-              <Plane size={16} />
-            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest">Global Tourist Visas</span>
+            <Plane size={16} />
           </div>
           <p className="text-2xl font-mono font-bold text-sky-400">
-            {globalRevenue.toFixed(3)} <span className="text-xs font-normal opacity-50">OMR</span>
+            {globalBilled.toFixed(3)} <span className="text-xs font-normal opacity-50">OMR</span>
           </p>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/50">
             <span>{globalJobs.length} Travel Files</span>
-            <span className="text-sky-300 font-bold">Schengen / US / UK</span>
+            <span className="text-sky-400 font-semibold">Due: {globalDue.toFixed(3)}</span>
           </div>
         </div>
 
-        {/* Card 4: Centralized Execution Note */}
-        <div className="bg-card border border-border/70 rounded-2xl p-5 shadow-sm space-y-1 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[10px] font-bold uppercase tracking-widest">Centralized Hub Policy</span>
-            <Building2 size={16} className="text-emerald-400" />
+        {/* Card 4: Collection Rate & Status */}
+        <div className="bg-card border border-emerald-500/30 rounded-3xl p-5 shadow-sm space-y-2 bg-emerald-500/[0.02]">
+          <div className="flex items-center justify-between text-emerald-400">
+            <span className="text-[10px] font-black uppercase tracking-widest">Collection Rate</span>
+            <ShieldCheck size={16} />
           </div>
-          <div>
-            <p className="text-sm font-bold text-foreground">1 Central Execution Desk</p>
-            <p className="text-[10px] text-muted-foreground mt-0.5 leading-relaxed">
-              Files are cleared centrally. Branch walk-ins are credited as originating referrals.
-            </p>
+          <p className="text-2xl font-mono font-bold text-emerald-400">
+            {collectionRate}%
+          </p>
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+            <span>{paidInFullJobs.length} Paid Full</span>
+            <span className="text-rose-400 font-semibold">{unpaidJobs.length} Unpaid</span>
           </div>
         </div>
       </div>
@@ -352,9 +471,9 @@ export default function MigrateReportDashboard() {
       <div className="border-b border-border flex items-center justify-between gap-4 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1 sm:gap-4 shrink-0">
           {[
-            { id: 'overview', label: 'Overview & Pipelines', icon: Globe },
-            { id: 'golden', label: `Golden Visa (${goldenJobs.length})`, icon: Crown },
-            { id: 'global', label: `Global Visas (${globalJobs.length})`, icon: Plane },
+            { id: 'all', label: `All Sales & Revenue (${filteredJobs.length})`, icon: FileSpreadsheet },
+            { id: 'golden', label: `Golden Visa Sales (${goldenJobs.length})`, icon: Crown },
+            { id: 'global', label: `Global Visas Sales (${globalJobs.length})`, icon: Plane },
             { id: 'attribution', label: 'Lead & Branch Attribution', icon: TrendingUp }
           ].map((tab) => {
             const Icon = tab.icon;
@@ -375,403 +494,372 @@ export default function MigrateReportDashboard() {
             );
           })}
         </div>
-
-        {/* Search input */}
-        <div className="relative min-w-[200px] mb-2">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
-            type="text"
-            placeholder="Search investor, code, country..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-card border border-border rounded-xl pl-9 pr-3 py-1.5 text-xs text-foreground focus:border-primary outline-none"
-          />
-        </div>
       </div>
 
-      {/* TAB 1: OVERVIEW & PIPELINE FUNNELS */}
-      {activeTab === 'overview' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Golden Visa Pipeline Funnel */}
-            <div className="bg-card border border-amber-500/30 rounded-3xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Crown size={20} className="text-amber-400" />
-                  <h3 className="font-syne font-bold text-foreground">Golden Visa Investor Pipeline</h3>
-                </div>
-                <span className="text-xs text-amber-400 font-mono font-bold">{goldenJobs.length} Total</span>
-              </div>
-
-              <div className="space-y-2.5">
-                {[
-                  {
-                    stage: 'Stage 1: Mandatory Consultation & Intake',
-                    count: goldenJobs.filter((j: any) => !j.golden_approval_status || j.golden_approval_status === 'pending').length,
-                    color: 'text-amber-400 bg-amber-500/10'
-                  },
-                  {
-                    stage: 'Stage 2: 50% Upfront Deposit Verified',
-                    count: goldenJobs.filter((j: any) => j.advance_paid).length,
-                    color: 'text-blue-400 bg-blue-500/10'
-                  },
-                  {
-                    stage: 'Stage 3: Government Approved (1–3 Days)',
-                    count: goldenJobs.filter((j: any) => j.golden_approval_status === 'approved').length,
-                    color: 'text-emerald-400 bg-emerald-500/10'
-                  },
-                  {
-                    stage: 'Stage 4: 10-Year Resident ID Card Issued',
-                    count: goldenJobs.filter((j: any) => j.id_card_status === 'issued').length,
-                    color: 'text-purple-400 bg-purple-500/10'
-                  }
-                ].map((item, idx) => (
-                  <div 
-                    key={idx} 
-                    onClick={() => setActiveTab('golden')}
-                    className="p-3 rounded-xl bg-background border border-border/60 flex items-center justify-between cursor-pointer hover:border-amber-400/40 hover:bg-amber-500/[0.03] transition-all"
-                    title="Click to view Golden Visa Register"
-                  >
-                    <span className="text-xs font-semibold text-foreground">{item.stage}</span>
-                    <span className={`text-xs font-bold font-mono px-2.5 py-0.5 rounded-full ${item.color}`}>
-                      {item.count} files
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Global Tourist Visa Pipeline Funnel */}
-            <div className="bg-card border border-sky-500/30 rounded-3xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Plane size={20} className="text-sky-400" />
-                  <h3 className="font-syne font-bold text-foreground">Global Tourist Visa Logistics</h3>
-                </div>
-                <span className="text-xs text-sky-400 font-mono font-bold">{globalJobs.length} Total</span>
-              </div>
-
-              <div className="space-y-2.5">
-                {[
-                  {
-                    stage: 'Stage 1: Eligibility & Bank Statement Pre-Check',
-                    count: globalJobs.filter((j: any) => !j.embassy_outcome || j.embassy_outcome === 'pending').length,
-                    color: 'text-sky-400 bg-sky-500/10'
-                  },
-                  {
-                    stage: 'Stage 2: Dummy Flight & Hotel Attached',
-                    count: globalJobs.filter((j: any) => j.has_dummy_ticket && j.has_dummy_hotel).length,
-                    color: 'text-blue-400 bg-blue-500/10'
-                  },
-                  {
-                    stage: 'Stage 3: Visa Approved & Stamped',
-                    count: globalJobs.filter((j: any) => j.embassy_outcome === 'approved').length,
-                    color: 'text-emerald-400 bg-emerald-500/10'
-                  },
-                  {
-                    stage: 'Stage 4: Embassy Rejected (Appeal Queue)',
-                    count: globalJobs.filter((j: any) => j.embassy_outcome === 'rejected').length,
-                    color: 'text-rose-400 bg-rose-500/10'
-                  }
-                ].map((item, idx) => (
-                  <div 
-                    key={idx} 
-                    onClick={() => setActiveTab('global')}
-                    className="p-3 rounded-xl bg-background border border-border/60 flex items-center justify-between cursor-pointer hover:border-sky-400/40 hover:bg-sky-500/[0.03] transition-all"
-                    title="Click to view Global Visa Register"
-                  >
-                    <span className="text-xs font-semibold text-foreground">{item.stage}</span>
-                    <span className={`text-xs font-bold font-mono px-2.5 py-0.5 rounded-full ${item.color}`}>
-                      {item.count} files
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: GOLDEN VISA MASTER REGISTER */}
-      {activeTab === 'golden' && (
-        <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[900px]">
-              <thead>
-                <tr className="border-b border-border bg-muted/20 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                  <th className="px-5 py-4">Job Code</th>
-                  <th className="px-5 py-4">Investor / Client</th>
-                  <th className="px-5 py-4">Qualifying Route</th>
-                  <th className="px-5 py-4">Audit Status</th>
-                  <th className="px-5 py-4">Payment & Terms</th>
-                  <th className="px-5 py-4">Gov Review</th>
-                  <th className="px-5 py-4">ID Card</th>
-                  <th className="px-5 py-4 text-right">Fee (OMR)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border text-xs">
-                {goldenJobs.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-5 py-12 text-center text-muted-foreground">
-                      No Golden Visa investor files recorded in this timeframe.
-                    </td>
+      {/* TAB 1: ALL MIGRATE SALES DETAILS */}
+      {activeTab === 'all' && (
+        <div className="space-y-4">
+          <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[1000px]">
+                <thead>
+                  <tr className="border-b border-border bg-muted/20 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
+                    <th className="px-5 py-4">Job Code & Date</th>
+                    <th className="px-5 py-4">Client / Investor</th>
+                    <th className="px-5 py-4">Division Category</th>
+                    <th className="px-5 py-4">Origin / Route</th>
+                    <th className="px-5 py-4">Referring Branch</th>
+                    <th className="px-5 py-4 text-right">Billed (OMR)</th>
+                    <th className="px-5 py-4 text-right">Collected (OMR)</th>
+                    <th className="px-5 py-4 text-right">Balance Due</th>
+                    <th className="px-5 py-4 text-center">Status</th>
+                    <th className="px-5 py-4 text-center">Receipt & Invoice</th>
                   </tr>
-                ) : (
-                  goldenJobs.map((job: any) => {
-                    const isAuditExempt = job.golden_route && job.golden_route !== 'company_assets';
-                    return (
-                      <tr
-                        key={job.id}
-                        className="hover:bg-muted/10 transition-colors group"
-                      >
-                        <td 
-                          onClick={() => navigate(`/admin/jobs/${job.id}`)}
-                          className="px-5 py-4 font-mono font-bold text-primary group-hover:underline cursor-pointer"
-                        >
-                          {job.job_code}
-                        </td>
-                        <td className="px-5 py-4">
-                          <div className="font-bold text-foreground">{job.client?.full_name || 'Investor'}</div>
-                          <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                            <span>{job.client?.phone || '-'}</span>
-                            {job.client?.phone && (
-                              <>
+                </thead>
+                <tbody className="divide-y divide-border text-xs">
+                  {filteredJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="px-5 py-12 text-center text-muted-foreground">
+                        No sales transactions recorded in this timeframe or matching criteria.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredJobs.map((job: any) => {
+                      const isGolden = job.migrate_category === 'golden_visa' || job.golden_route;
+                      const total = Number(job.total_fee) || 0;
+                      const paid = Number(job.advance_amount) || 0;
+                      const due = Math.max(0, Number(job.remaining_amount) || (total - paid));
+                      const branchName = job.sales_rep?.branches?.name || job.branch?.name || 'Central Desk';
+
+                      return (
+                        <tr key={job.id} className="hover:bg-muted/10 transition-colors group">
+                          <td className="px-5 py-4">
+                            <span
+                              onClick={() => navigate(`${basePath}/jobs/${job.id}`)}
+                              className="font-mono font-bold text-primary group-hover:underline cursor-pointer block"
+                            >
+                              {job.job_code}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {job.created_at ? format(new Date(job.created_at), 'dd MMM yyyy') : '-'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="font-bold text-foreground">{job.client?.full_name || 'Client'}</div>
+                            <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                              <span>{job.client?.phone || '-'}</span>
+                              {job.client?.phone && (
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openWhatsApp(job.client?.whatsapp || job.client?.phone, job.client?.full_name);
-                                  }}
+                                  onClick={() => openWhatsApp(job.client?.whatsapp || job.client?.phone, job.client?.full_name, job.job_code, due)}
                                   className="p-1 rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                                  title="1-Click WhatsApp"
+                                  title="WhatsApp Reminder / Inquiry"
                                 >
                                   <MessageSquare size={11} />
                                 </button>
-                                <a
-                                  href={`tel:${job.client?.phone}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="p-1 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20"
-                                  title="Call Phone"
-                                >
-                                  <Phone size={11} />
-                                </a>
-                              </>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-5 py-4">
+                            {isGolden ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-400">
+                                <Crown size={12} /> Golden Visa
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-400">
+                                <Plane size={12} /> Global Tourist
+                              </span>
                             )}
-                          </div>
-                        </td>
-                        <td className="px-5 py-4">
-                          <span className="capitalize font-semibold text-foreground">
-                            {job.golden_route ? job.golden_route.replace(/_/g, ' ') : 'Company Assets'}
-                          </span>
-                        </td>
-                        <td className="px-5 py-4">
-                          {isAuditExempt ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                              Exempt
+                          </td>
+                          <td className="px-5 py-4">
+                            <span className="text-foreground font-semibold capitalize">
+                              {isGolden
+                                ? (job.golden_route ? job.golden_route.replace(/_/g, ' ') : 'Investor Desk')
+                                : (job.destination_country || 'Europe / Schengen')}
                             </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                              Audit Req (500+)
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-5 py-4">
-                          <div className="font-semibold text-foreground uppercase">{job.payment_terms || '50/50'}</div>
-                          <div className="text-[10px] text-muted-foreground">
-                            {job.remaining_paid ? '✓ Fully Paid' : `Due: ${Number(job.remaining_amount || 0).toFixed(3)}`}
-                          </div>
-                        </td>
-                        <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
-                          <select
-                            value={job.golden_approval_status || 'pending'}
-                            onChange={e => handleUpdateJobField(job.id, { 
-                              golden_approval_status: e.target.value,
-                              ...(e.target.value === 'approved' ? { golden_approved_at: new Date().toISOString() } : {})
-                            })}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider outline-none cursor-pointer border ${
-                              job.golden_approval_status === 'approved'
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                            }`}
-                          >
-                            <option value="pending" className="bg-card text-foreground">Gov Pending</option>
-                            <option value="approved" className="bg-card text-foreground">Gov Approved</option>
-                            <option value="rejected" className="bg-card text-foreground">Gov Rejected</option>
-                          </select>
-                        </td>
-                        <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
-                          <select
-                            value={job.id_card_status || 'pending'}
-                            onChange={e => handleUpdateJobField(job.id, { 
-                              id_card_status: e.target.value,
-                              ...(e.target.value === 'issued' ? { id_card_issued_at: new Date().toISOString() } : {})
-                            })}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider outline-none cursor-pointer border ${
-                              job.id_card_status === 'issued'
-                                ? 'bg-purple-500/10 text-purple-400 border-purple-500/30'
-                                : 'bg-muted text-muted-foreground border-border'
-                            }`}
-                          >
-                            <option value="pending" className="bg-card text-foreground">Card Pending</option>
-                            <option value="issued" className="bg-card text-foreground">Card Issued (10-Yr)</option>
-                          </select>
-                        </td>
-                        <td className="px-5 py-4 text-right font-mono font-bold text-emerald-400">
-                          {Number(job.total_fee || 0).toFixed(3)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="text-foreground font-semibold">{branchName}</div>
+                            <div className="text-[10px] text-muted-foreground">{job.sales_rep?.full_name || 'Direct'}</div>
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-foreground">
+                            {total.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-emerald-400">
+                            {paid.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-amber-400">
+                            {due.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            {renderPaymentBadge(total, paid, due)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => downloadInvoice(job, 'full', 'view')}
+                                className="p-1.5 rounded-lg bg-card border border-border hover:bg-muted text-muted-foreground hover:text-foreground text-[10px] font-semibold flex items-center gap-1"
+                                title="View Tax Invoice"
+                              >
+                                <FileText size={12} />
+                                <span>Invoice</span>
+                              </button>
+                              {paid > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => downloadReceipt(job)}
+                                  className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-emerald-400 text-[10px] font-semibold flex items-center gap-1"
+                                  title="Download Payment Receipt"
+                                >
+                                  <Receipt size={12} />
+                                  <span>Receipt</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 3: GLOBAL TOURIST VISA REGISTER */}
-      {activeTab === 'global' && (
-        <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[900px]">
-              <thead>
-                <tr className="border-b border-border bg-muted/20 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                  <th className="px-5 py-4">Job Code</th>
-                  <th className="px-5 py-4">Applicant</th>
-                  <th className="px-5 py-4">Category</th>
-                  <th className="px-5 py-4">Destination</th>
-                  <th className="px-5 py-4">Embassy Fee Mode</th>
-                  <th className="px-5 py-4">Dummy Bookings</th>
-                  <th className="px-5 py-4">Travel Date</th>
-                  <th className="px-5 py-4">Outcome</th>
-                  <th className="px-5 py-4 text-right">Fee (OMR)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border text-xs">
-                {globalJobs.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="px-5 py-12 text-center text-muted-foreground">
-                      No Global Tourist Visa files recorded in this timeframe.
-                    </td>
+      {/* TAB 2: GOLDEN VISA SALES REGISTER */}
+      {activeTab === 'golden' && (
+        <div className="space-y-4">
+          <div className="bg-card border border-amber-500/30 rounded-3xl overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[950px]">
+                <thead>
+                  <tr className="border-b border-border bg-amber-500/[0.04] text-[10px] font-black text-muted-foreground uppercase tracking-widest">
+                    <th className="px-5 py-4">Job Code & Date</th>
+                    <th className="px-5 py-4">Investor Name</th>
+                    <th className="px-5 py-4">Qualifying Route</th>
+                    <th className="px-5 py-4">Referring Branch</th>
+                    <th className="px-5 py-4 text-right">Fee (OMR)</th>
+                    <th className="px-5 py-4 text-right">Deposit Paid (OMR)</th>
+                    <th className="px-5 py-4 text-right">Due Balance</th>
+                    <th className="px-5 py-4 text-center">Payment Status</th>
+                    <th className="px-5 py-4 text-center">Actions</th>
                   </tr>
-                ) : (
-                  globalJobs.map((job: any) => (
-                    <tr
-                      key={job.id}
-                      className="hover:bg-muted/10 transition-colors group"
-                    >
-                      <td 
-                        onClick={() => navigate(`/admin/jobs/${job.id}`)}
-                        className="px-5 py-4 font-mono font-bold text-sky-400 group-hover:underline cursor-pointer"
-                      >
-                        {job.job_code}
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="font-bold text-foreground">{job.client?.full_name || 'Applicant'}</div>
-                        <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                          <span>{job.client?.phone || '-'}</span>
-                          {job.client?.phone && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openWhatsApp(job.client?.whatsapp || job.client?.phone, job.client?.full_name);
-                                }}
-                                className="p-1 rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                                title="1-Click WhatsApp"
-                              >
-                                <MessageSquare size={11} />
-                              </button>
-                              <a
-                                href={`tel:${job.client?.phone}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="p-1 rounded bg-blue-500/10 text-blue-400 hover:bg-blue-500/20"
-                                title="Call Phone"
-                              >
-                                <Phone size={11} />
-                              </a>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 uppercase font-semibold text-foreground">
-                        {job.visa_category ? job.visa_category.replace(/_/g, ' ') : 'Tourist'}
-                      </td>
-                      <td className="px-5 py-4 font-semibold text-foreground">
-                        {job.destination_country || 'Europe / Schengen'}
-                      </td>
-                      <td className="px-5 py-4 capitalize text-muted-foreground">
-                        {job.embassy_fee_mode ? job.embassy_fee_mode.replace(/_/g, ' ') : 'Paid to OSBIC'}
-                      </td>
-                      <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateJobField(job.id, { has_dummy_ticket: !job.has_dummy_ticket })}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                              job.has_dummy_ticket
-                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                : 'bg-muted/40 text-muted-foreground/50 border-border hover:text-foreground'
-                            }`}
-                            title="Click to toggle Dummy Flight Ticket"
-                          >
-                            Flight
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateJobField(job.id, { has_dummy_hotel: !job.has_dummy_hotel })}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                              job.has_dummy_hotel
-                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                : 'bg-muted/40 text-muted-foreground/50 border-border hover:text-foreground'
-                            }`}
-                            title="Click to toggle Hotel Voucher"
-                          >
-                            Hotel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateJobField(job.id, { has_insurance: !job.has_insurance })}
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                              job.has_insurance
-                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                : 'bg-muted/40 text-muted-foreground/50 border-border hover:text-foreground'
-                            }`}
-                            title="Click to toggle Travel Insurance"
-                          >
-                            Insur
-                          </button>
-                        </div>
-                      </td>
-                      <td className="px-5 py-4 font-mono text-[11px] text-muted-foreground">
-                        {job.travel_date ? format(new Date(job.travel_date), 'dd MMM yyyy') : 'Not Set'}
-                      </td>
-                      <td className="px-5 py-4" onClick={e => e.stopPropagation()}>
-                        <select
-                          value={job.embassy_outcome || 'pending'}
-                          onChange={e => handleUpdateJobField(job.id, { embassy_outcome: e.target.value })}
-                          className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider outline-none cursor-pointer border ${
-                            job.embassy_outcome === 'approved'
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : job.embassy_outcome === 'rejected'
-                              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                              : 'bg-muted text-muted-foreground border-border'
-                          }`}
-                        >
-                          <option value="pending" className="bg-card text-foreground">Pending</option>
-                          <option value="approved" className="bg-card text-foreground">Approved</option>
-                          <option value="rejected" className="bg-card text-foreground">Rejected</option>
-                        </select>
-                      </td>
-                      <td className="px-5 py-4 text-right font-mono font-bold text-sky-400">
-                        {Number(job.total_fee || 0).toFixed(3)}
+                </thead>
+                <tbody className="divide-y divide-border text-xs">
+                  {goldenJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-5 py-12 text-center text-muted-foreground">
+                        No Golden Visa investor sales recorded in this timeframe.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    goldenJobs.map((job: any) => {
+                      const total = Number(job.total_fee) || 0;
+                      const paid = Number(job.advance_amount) || 0;
+                      const due = Math.max(0, Number(job.remaining_amount) || (total - paid));
+                      const branchName = job.sales_rep?.branches?.name || job.branch?.name || 'Central Desk';
+
+                      return (
+                        <tr key={job.id} className="hover:bg-muted/10 transition-colors group">
+                          <td className="px-5 py-4">
+                            <span
+                              onClick={() => navigate(`${basePath}/jobs/${job.id}`)}
+                              className="font-mono font-bold text-amber-400 group-hover:underline cursor-pointer block"
+                            >
+                              {job.job_code}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {job.created_at ? format(new Date(job.created_at), 'dd MMM yyyy') : '-'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="font-bold text-foreground">{job.client?.full_name || 'Investor'}</div>
+                            <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                              <span>{job.client?.phone || '-'}</span>
+                              {job.client?.phone && (
+                                <button
+                                  type="button"
+                                  onClick={() => openWhatsApp(job.client?.whatsapp || job.client?.phone, job.client?.full_name, job.job_code, due)}
+                                  className="p-1 rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                                  title="WhatsApp"
+                                >
+                                  <MessageSquare size={11} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-5 py-4">
+                            <span className="text-foreground font-semibold capitalize">
+                              {job.golden_route ? job.golden_route.replace(/_/g, ' ') : 'General Investment'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="text-foreground font-semibold">{branchName}</div>
+                            <div className="text-[10px] text-muted-foreground">{job.sales_rep?.full_name || 'Direct'}</div>
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-foreground">
+                            {total.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-emerald-400">
+                            {paid.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-amber-400">
+                            {due.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            {renderPaymentBadge(total, paid, due)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => downloadInvoice(job, 'full', 'view')}
+                                className="p-1.5 rounded-lg bg-card border border-border hover:bg-muted text-muted-foreground hover:text-foreground text-[10px] font-semibold"
+                                title="Invoice"
+                              >
+                                <FileText size={12} />
+                              </button>
+                              {paid > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => downloadReceipt(job)}
+                                  className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-[10px] font-semibold"
+                                  title="Receipt"
+                                >
+                                  <Receipt size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: GLOBAL TOURIST VISA SALES REGISTER */}
+      {activeTab === 'global' && (
+        <div className="space-y-4">
+          <div className="bg-card border border-sky-500/30 rounded-3xl overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[950px]">
+                <thead>
+                  <tr className="border-b border-border bg-sky-500/[0.04] text-[10px] font-black text-muted-foreground uppercase tracking-widest">
+                    <th className="px-5 py-4">Job Code & Date</th>
+                    <th className="px-5 py-4">Applicant</th>
+                    <th className="px-5 py-4">Category & Destination</th>
+                    <th className="px-5 py-4">Embassy Fee Mode</th>
+                    <th className="px-5 py-4">Referring Branch</th>
+                    <th className="px-5 py-4 text-right">Fee (OMR)</th>
+                    <th className="px-5 py-4 text-right">Collected (OMR)</th>
+                    <th className="px-5 py-4 text-right">Due Balance</th>
+                    <th className="px-5 py-4 text-center">Payment Status</th>
+                    <th className="px-5 py-4 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border text-xs">
+                  {globalJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="px-5 py-12 text-center text-muted-foreground">
+                        No Global Tourist Visa sales recorded in this timeframe.
+                      </td>
+                    </tr>
+                  ) : (
+                    globalJobs.map((job: any) => {
+                      const total = Number(job.total_fee) || 0;
+                      const paid = Number(job.advance_amount) || 0;
+                      const due = Math.max(0, Number(job.remaining_amount) || (total - paid));
+                      const branchName = job.sales_rep?.branches?.name || job.branch?.name || 'Central Desk';
+
+                      return (
+                        <tr key={job.id} className="hover:bg-muted/10 transition-colors group">
+                          <td className="px-5 py-4">
+                            <span
+                              onClick={() => navigate(`${basePath}/jobs/${job.id}`)}
+                              className="font-mono font-bold text-sky-400 group-hover:underline cursor-pointer block"
+                            >
+                              {job.job_code}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {job.created_at ? format(new Date(job.created_at), 'dd MMM yyyy') : '-'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="font-bold text-foreground">{job.client?.full_name || 'Applicant'}</div>
+                            <div className="text-[10px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                              <span>{job.client?.phone || '-'}</span>
+                              {job.client?.phone && (
+                                <button
+                                  type="button"
+                                  onClick={() => openWhatsApp(job.client?.whatsapp || job.client?.phone, job.client?.full_name, job.job_code, due)}
+                                  className="p-1 rounded bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                                  title="WhatsApp"
+                                >
+                                  <MessageSquare size={11} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="font-semibold text-foreground">{job.destination_country || 'Schengen / Europe'}</div>
+                            <div className="text-[10px] text-muted-foreground uppercase">{job.visa_category ? job.visa_category.replace(/_/g, ' ') : 'Tourist'}</div>
+                          </td>
+                          <td className="px-5 py-4 capitalize text-muted-foreground">
+                            {job.embassy_fee_mode ? job.embassy_fee_mode.replace(/_/g, ' ') : 'Paid to OSBIC'}
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="text-foreground font-semibold">{branchName}</div>
+                            <div className="text-[10px] text-muted-foreground">{job.sales_rep?.full_name || 'Direct'}</div>
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-foreground">
+                            {total.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-emerald-400">
+                            {paid.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-right font-mono font-bold text-amber-400">
+                            {due.toFixed(3)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            {renderPaymentBadge(total, paid, due)}
+                          </td>
+                          <td className="px-5 py-4 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => downloadInvoice(job, 'full', 'view')}
+                                className="p-1.5 rounded-lg bg-card border border-border hover:bg-muted text-muted-foreground hover:text-foreground text-[10px] font-semibold"
+                                title="Invoice"
+                              >
+                                <FileText size={12} />
+                              </button>
+                              {paid > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => downloadReceipt(job)}
+                                  className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-[10px] font-semibold"
+                                  title="Receipt"
+                                >
+                                  <Receipt size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -787,7 +875,7 @@ export default function MigrateReportDashboard() {
                 <h3 className="font-syne font-bold text-foreground">Lead Source Channels</h3>
               </div>
               <p className="text-xs text-muted-foreground">
-                Tracks where Golden Visa & Global Tourist clients originate.
+                Tracks acquisition channels where Golden Visa & Global Tourist clients originate.
               </p>
 
               <div className="space-y-3">
@@ -800,7 +888,7 @@ export default function MigrateReportDashboard() {
                   const data = attributionData.sources[channel.key] || { count: 0, revenue: 0 };
                   const percent = totalBilled > 0 ? ((data.revenue / totalBilled) * 100).toFixed(1) : '0';
                   return (
-                    <div key={channel.key} className="p-3.5 rounded-xl bg-background border border-border/60 flex items-center justify-between">
+                    <div key={channel.key} className="p-3.5 rounded-2xl bg-background border border-border/60 flex items-center justify-between">
                       <div>
                         <p className="text-xs font-bold text-foreground">{channel.label}</p>
                         <p className="text-[10px] text-muted-foreground">{channel.desc}</p>
@@ -823,10 +911,10 @@ export default function MigrateReportDashboard() {
             <div className="bg-card border border-border rounded-3xl p-6 space-y-4">
               <div className="flex items-center gap-2">
                 <Building2 size={20} className="text-amber-400" />
-                <h3 className="font-syne font-bold text-foreground">Branch Referral Credit</h3>
+                <h3 className="font-syne font-bold text-foreground">Branch Referral Revenue</h3>
               </div>
               <p className="text-xs text-muted-foreground">
-                Branches that referred walk-in clients to the central Migrate desk for execution.
+                Revenue credited to branches that referred walk-in clients to the central Migrate desk.
               </p>
 
               <div className="space-y-3">
@@ -836,7 +924,7 @@ export default function MigrateReportDashboard() {
                   </div>
                 ) : (
                   attributionData.branchReferrals.map((br, idx) => (
-                    <div key={idx} className="p-3.5 rounded-xl bg-background border border-border/60 flex items-center justify-between">
+                    <div key={idx} className="p-3.5 rounded-2xl bg-background border border-border/60 flex items-center justify-between">
                       <div>
                         <p className="text-xs font-bold text-foreground">{br.branchName}</p>
                         <p className="text-[10px] text-muted-foreground">
@@ -859,14 +947,6 @@ export default function MigrateReportDashboard() {
           </div>
         </div>
       )}
-      {/* Add Migrate File Modal (Golden Visa & Global Tourist Visa) */}
-      <AddMigrateJobModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        onSuccess={() => refetch()}
-        defaultCategory={addModalCategory}
-      />
     </div>
   );
 }
-

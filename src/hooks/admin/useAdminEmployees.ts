@@ -477,7 +477,10 @@ export const useUpdateEmployee = () => {
 
         if (Object.keys(extraUpdateFields).length > 0) {
           try {
-            await db.from('profiles').update(extraUpdateFields).eq('id', id);
+            const { error: extraErr } = await db.from('profiles').update(extraUpdateFields).eq('id', id);
+            if (extraErr) {
+              console.warn('Could not update extra profile fields (migration may be pending):', extraErr.message);
+            }
           } catch (extraErr) {
             console.warn('Could not update extra profile fields:', extraErr);
           }
@@ -494,35 +497,84 @@ export const useUpdateEmployee = () => {
 
       // 3. Fallback to direct profiles update if RPC not executed
       if (!updatedData) {
-        const payload: Record<string, any> = { ...updates, updated_at: new Date().toISOString() };
-        delete (payload as any).can_assign_jobs;
+        const KNOWN_EXTENDED_FIELDS = new Set([
+          'bank_account_number',
+          'bank_name',
+          'bank_iban',
+          'housing_allowance',
+          'transport_allowance',
+          'other_allowance',
+          'gross_salary',
+          'nationality',
+          'blood_group',
+          'residence_address',
+          'contract_type',
+          'probation_end_date',
+          'notice_period_days',
+          'labor_card_number',
+          'labor_card_expiry',
+          'emergency_contact_relation',
+          'is_ops_head',
+          'can_assign_jobs'
+        ]);
+
+        const corePayload: Record<string, any> = { updated_at: new Date().toISOString() };
+        const extPayload: Record<string, any> = {};
+
+        Object.entries(updates).forEach(([key, val]) => {
+          if (KNOWN_EXTENDED_FIELDS.has(key)) {
+            if (val !== undefined && val !== null && val !== '') {
+              extPayload[key] = val;
+            }
+          } else {
+            corePayload[key] = val;
+          }
+        });
 
         let { data, error } = await db
           .from('profiles')
-          .update(payload)
+          .update(corePayload)
           .eq('id', id)
           .select()
           .single();
 
-        // If error is due to is_ops_head not existing in Supabase schema cache yet
-        if (error && (error.message?.includes('is_ops_head') || error.code === '42703')) {
-          console.warn('is_ops_head column does not exist on profiles yet. Retrying update without it...');
-          delete payload.is_ops_head;
-          const retryRes = await db
-            .from('profiles')
-            .update(payload)
-            .eq('id', id)
-            .select()
-            .single();
-          data = retryRes.data;
-          error = retryRes.error;
-          if (!error) {
-            toast('Employee saved! (Note: Run the Ops Lead SQL migration in Supabase to persist Ops Lead status).', { icon: '⚠️' });
+        // Self-healing retry if any other column is unmigrated in schema cache
+        let attempts = 0;
+        while (error && attempts < 10) {
+          attempts++;
+          const match = error.message?.match(/Could not find the '([^']+)' column/i);
+          const missingCol = match ? match[1] : (error.code === '42703' ? 'is_ops_head' : null);
+
+          if (missingCol && corePayload[missingCol] !== undefined) {
+            console.warn(`Column '${missingCol}' not found in profiles schema cache. Stripping and retrying...`);
+            delete corePayload[missingCol];
+            const retryRes = await db
+              .from('profiles')
+              .update(corePayload)
+              .eq('id', id)
+              .select()
+              .single();
+            data = retryRes.data;
+            error = retryRes.error;
+          } else {
+            break;
           }
         }
 
         if (error) throw error;
         updatedData = data;
+
+        // Try updating extended fields separately (non-blocking if columns not yet migrated)
+        if (Object.keys(extPayload).length > 0) {
+          try {
+            const { error: extErr } = await db.from('profiles').update(extPayload).eq('id', id);
+            if (extErr) {
+              console.warn('Extended HR fields could not be persisted (run migration in Supabase):', extErr.message);
+            }
+          } catch (extErr) {
+            console.warn('Extended HR fields could not be persisted:', extErr);
+          }
+        }
       }
 
       // 4. If email changed, send notification to the new email address

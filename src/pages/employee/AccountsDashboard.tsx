@@ -591,20 +591,8 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
 
   return (
     <div className={hideHeader ? "space-y-8" : "p-6 md:p-10 max-w-[1600px] mx-auto space-y-8"}>
-      {/* Header */}
-      {!hideHeader && (
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <h1 className="text-3xl font-syne font-bold text-foreground flex items-center gap-3">
-              <BarChart4 className="w-8 h-8 text-primary" /> Accounts Portal
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1">Master Financial Ledger & Verification Center</p>
-          </div>
-        </div>
-      )}
-
       {/* Navigation Suite */}
-      <AccountsNavHeader activePage="overview" selectedBranchId={selectedBranchId} onBranchChange={setSelectedBranchId} />
+      <AccountsNavHeader hideBanner activePage="overview" />
 
       {/* Scope / Branch & Division Selector Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-card border border-border/80 p-4 rounded-3xl shadow-sm">
