@@ -7,7 +7,7 @@ import {
   ChevronRight, ArrowUpRight, Plus, RefreshCw, X, AlertCircle,
   FileCheck, ShieldAlert, UserCheck, Phone, Check, ArrowRight,
   Printer, UploadCloud, TrendingUp, Paperclip, BarChart3, PieChart as PieChartIcon,
-  CheckSquare, Wallet, CreditCard, ShoppingBag, Compass, FileSpreadsheet
+  CheckSquare, Wallet, CreditCard, ShoppingBag, Compass, FileSpreadsheet, LayoutGrid, List
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -144,6 +144,7 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
   const [complianceFilter, setComplianceFilter] = useState<'all' | 'critical_15' | 'expiring_soon' | 'expired' | 'compliant'>(
     queryView === 'expiries' ? 'critical_15' : 'all'
   );
+  const [teamViewMode, setTeamViewMode] = useState<'grid' | 'list'>('grid');
 
   React.useEffect(() => {
     if (queryView === 'expiries') {
@@ -1954,13 +1955,196 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
               </button>
             </div>
 
-            <span className="text-xs text-muted-foreground font-mono">
-              {teamWithCompliance.length} {isRtl ? 'موظف مطابق' : 'staff members listed'}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground font-mono">
+                {teamWithCompliance.length} {isRtl ? 'موظف مطابق' : 'staff members listed'}
+              </span>
+
+              {/* View Mode Toggle: Grid vs List */}
+              <div className="flex items-center bg-card p-1 rounded-xl border border-border/80">
+                <button
+                  type="button"
+                  onClick={() => setTeamViewMode('grid')}
+                  className={`p-1.5 rounded-lg transition-all ${
+                    teamViewMode === 'grid'
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/30'
+                  }`}
+                  title={isRtl ? 'عرض بطاقات' : 'Grid View'}
+                >
+                  <LayoutGrid size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTeamViewMode('list')}
+                  className={`p-1.5 rounded-lg transition-all ${
+                    teamViewMode === 'list'
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/30'
+                  }`}
+                  title={isRtl ? 'عرض قائمة / جدول' : 'List View'}
+                >
+                  <List size={15} />
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Employee Directory Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Employee Directory Content (Grid vs List) */}
+          {teamWithCompliance.length === 0 ? (
+            <div className="py-16 text-center text-muted-foreground text-xs bg-card border border-border/80 rounded-2xl">
+              {isRtl ? 'لا يوجد موظفون مطابقون للمحددات المحددة.' : 'No staff members found matching your filters.'}
+            </div>
+          ) : teamViewMode === 'list' ? (
+            /* ─── List / Table View ─── */
+            <div className="bg-card border border-border/80 rounded-2xl overflow-hidden shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-muted/40 border-b border-border/60 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="py-3 px-4">{isRtl ? 'الموظف' : 'Employee'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'القسم والمسمى الوظيفي' : 'Department & Role'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'الفرع' : 'Branch'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'الهاتف' : 'Contact Phone'}</th>
+                      <th className="py-3 px-4 text-center">{isRtl ? 'رصيد الإجازات' : 'Leave Balance'}</th>
+                      <th className="py-3 px-4 text-right">{isRtl ? 'الراتب الأساسي' : 'Basic Salary'}</th>
+                      <th className="py-3 px-4 text-center">{isRtl ? 'رادار الوثائق' : 'Document Radar'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'تاريخ الالتحاق' : 'Joined'}</th>
+                      <th className="py-3 px-4 text-right">{isRtl ? 'إجراء' : 'Actions'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {teamWithCompliance.map(emp => {
+                      const branchName = branches.find(b => b.id === emp.branch_id)?.name || emp.branch_name || 'OSBIC Ghala';
+                      return (
+                        <tr key={emp.id} className="hover:bg-muted/15 transition-colors group">
+                          {/* Employee */}
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center font-bold text-primary font-syne text-xs shrink-0 overflow-hidden">
+                                {emp.avatar_url ? (
+                                  <img src={emp.avatar_url} alt={emp.full_name} className="w-full h-full object-cover" />
+                                ) : (
+                                  emp.full_name?.slice(0, 2).toUpperCase()
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-bold text-foreground text-xs truncate">{emp.full_name}</p>
+                                <p className="text-[10px] text-muted-foreground font-mono truncate">
+                                  {emp.employee_code || 'EMP-N/A'} • {emp.email}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Department & Role */}
+                          <td className="py-3 px-4">
+                            <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-muted/60 text-foreground border border-border/50 uppercase">
+                              {emp.department || 'Staff'}
+                            </span>
+                            <p className="text-[11px] text-primary font-medium mt-0.5">{emp.job_title || 'General Staff'}</p>
+                          </td>
+
+                          {/* Branch */}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
+                              <Building2 size={12} className="text-muted-foreground/60 shrink-0" />
+                              {branchName}
+                            </span>
+                          </td>
+
+                          {/* Contact */}
+                          <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-foreground">
+                            {emp.phone || '—'}
+                          </td>
+
+                          {/* Leave Balance */}
+                          <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold font-mono text-[11px]">
+                              {emp.leave_balance ?? 30} {isRtl ? 'يوم' : 'Days'}
+                            </span>
+                          </td>
+
+                          {/* Basic Salary */}
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <span className="font-bold font-mono text-emerald-400 text-xs">
+                              {(Number(emp.basic_salary) || 0).toFixed(3)}{' '}
+                              <span className="text-[10px] font-normal text-muted-foreground">OMR</span>
+                            </span>
+                          </td>
+
+                          {/* Document Radar */}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="flex items-center justify-center gap-1.5 text-[9.5px]">
+                              {/* Visa */}
+                              <div
+                                className={`px-2 py-0.5 rounded border text-center font-mono ${
+                                  emp.visaDays === null ? 'bg-muted/10 border-border/50 text-muted-foreground' :
+                                  emp.visaDays < 0 ? 'bg-rose-500/15 border-rose-500/30 text-rose-400 font-bold' :
+                                  emp.visaDays <= 30 ? 'bg-amber-500/15 border-amber-500/30 text-amber-400 font-bold' :
+                                  'bg-emerald-500/15 border-emerald-500/25 text-emerald-400'
+                                }`}
+                                title={`Visa Expiry: ${emp.visa_expiry || 'N/A'}`}
+                              >
+                                <span className="text-[8px] uppercase block text-muted-foreground/80 font-sans">Visa</span>
+                                <span>{emp.visaDays === null ? 'N/A' : `${emp.visaDays}d`}</span>
+                              </div>
+
+                              {/* Civil ID */}
+                              <div
+                                className={`px-2 py-0.5 rounded border text-center font-mono ${
+                                  emp.civilIdDays === null ? 'bg-muted/10 border-border/50 text-muted-foreground' :
+                                  emp.civilIdDays < 0 ? 'bg-rose-500/15 border-rose-500/30 text-rose-400 font-bold' :
+                                  emp.civilIdDays <= 30 ? 'bg-amber-500/15 border-amber-500/30 text-amber-400 font-bold' :
+                                  'bg-emerald-500/15 border-emerald-500/25 text-emerald-400'
+                                }`}
+                                title={`Civil ID Expiry: ${emp.civil_id_expiry || 'N/A'}`}
+                              >
+                                <span className="text-[8px] uppercase block text-muted-foreground/80 font-sans">Civil ID</span>
+                                <span>{emp.civilIdDays === null ? 'N/A' : `${emp.civilIdDays}d`}</span>
+                              </div>
+
+                              {/* Passport */}
+                              <div
+                                className={`px-2 py-0.5 rounded border text-center font-mono ${
+                                  emp.passportDays === null ? 'bg-muted/10 border-border/50 text-muted-foreground' :
+                                  emp.passportDays < 0 ? 'bg-rose-500/15 border-rose-500/30 text-rose-400 font-bold' :
+                                  emp.passportDays <= 30 ? 'bg-amber-500/15 border-amber-500/30 text-amber-400 font-bold' :
+                                  'bg-emerald-500/15 border-emerald-500/25 text-emerald-400'
+                                }`}
+                                title={`Passport Expiry: ${emp.passport_expiry || 'N/A'}`}
+                              >
+                                <span className="text-[8px] uppercase block text-muted-foreground/80 font-sans">Passport</span>
+                                <span>{emp.passportDays === null ? 'N/A' : `${emp.passportDays}d`}</span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Joined */}
+                          <td className="py-3 px-4 whitespace-nowrap text-muted-foreground font-mono text-[11px]">
+                            {emp.date_of_joining ? format(parseISO(emp.date_of_joining), 'dd MMM yyyy') : '—'}
+                          </td>
+
+                          {/* Actions */}
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <button
+                              onClick={() => setEditingEmployee(emp)}
+                              className="p-1.5 rounded-lg bg-muted/40 hover:bg-primary/20 text-muted-foreground hover:text-primary transition-all inline-flex items-center gap-1"
+                              title={isRtl ? 'تعديل تفاصيل الموظف' : 'Edit HR Details'}
+                            >
+                              <Briefcase size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* ─── Grid View ─── */
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {teamWithCompliance.map(emp => (
               <div
                 key={emp.id}
@@ -2053,8 +2237,9 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+    )}
 
       {/* ─── TAB 4: LEAVES & ATTENDANCE ─────────────────────────────────────── */}
       {activeTab === 'leaves_attendance' && (
