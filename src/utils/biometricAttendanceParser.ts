@@ -1,13 +1,14 @@
 /**
- * Biometric Attendance CSV Parser & Reconciliation Engine
- * Tailored for OSBIC Biometric Punch Machine exports (.csv / .txt)
+ * Biometric Attendance CSV & HTML Parser & Reconciliation Engine
+ * Tailored for OSBIC Biometric Punch Machine exports (.csv, .txt, .xls, .html)
+ * Compatible with ZKTeco, Hikvision, BioTime, Anviz, Realand
  */
 
 export interface RawBiometricRow {
   firstName: string;
   lastName: string;
   fullName: string;
-  employeeBadge: string; // e.g. "23"
+  employeeBadge: string; // e.g. "23" or "EMP-001"
   position?: string;
   department?: string;
   dateStr: string; // Raw date e.g. "24/11/2026"
@@ -30,6 +31,7 @@ export interface RawBiometricRow {
   isMissingPunch: boolean;
   isAbsent: boolean;
   isPresent: boolean;
+  device?: string;
 }
 
 export interface ReconciledAttendanceDay {
@@ -68,7 +70,25 @@ export interface EmployeeMonthlySummary {
   records: ReconciledAttendanceDay[];
 }
 
-// Convert "HH:MM" or "H:MM" to total minutes
+// Convert "HH:MM", "H:MM", or "HH:MM:SS" / AM-PM to minutes from midnight (0 - 1439)
+export function parseTimeToMinutes(timeStr?: string | null): number {
+  if (!timeStr || !timeStr.trim()) return 0;
+  const trimmed = timeStr.trim();
+  const isPM = /pm/i.test(trimmed);
+  const isAM = /am/i.test(trimmed);
+  const clean = trimmed.replace(/[^\d:]/g, '');
+  const parts = clean.split(':');
+  if (parts.length >= 2) {
+    let h = parseInt(parts[0], 10) || 0;
+    const m = parseInt(parts[1], 10) || 0;
+    if (isPM && h < 12) h += 12;
+    if (isAM && h === 12) h = 0;
+    return h * 60 + m;
+  }
+  return 0;
+}
+
+// Convert "HH:MM" or "H:MM" duration to total minutes
 export function parseDurationToMinutes(val?: string | null): number {
   if (!val || val.trim() === '' || val === '0:00' || val === '00:00') return 0;
   const cleaned = val.trim();
@@ -88,35 +108,79 @@ export function parseDurationToHours(val?: string | null): number {
   return Number((mins / 60).toFixed(2));
 }
 
-// Parse "DD/MM/YYYY" or "YYYY-MM-DD" to standard ISO "YYYY-MM-DD"
+// Parse "DD/MM/YYYY", "YYYY/MM/DD", or "YYYY-MM-DD" to standard ISO "YYYY-MM-DD"
 export function parseDateToISO(rawDate: string): string {
   if (!rawDate) return '';
   const trimmed = rawDate.trim();
-  // Check if DD/MM/YYYY
+  // Check if contains '/'
   if (trimmed.includes('/')) {
     const parts = trimmed.split('/');
     if (parts.length === 3) {
-      const day = parts[0].padStart(2, '0');
-      const month = parts[1].padStart(2, '0');
-      const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
-      return `${year}-${month}-${day}`;
+      if (parts[0].length === 4) {
+        // YYYY/MM/DD
+        return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+      } else {
+        // DD/MM/YYYY
+        const day = parts[0].padStart(2, '0');
+        const month = parts[1].padStart(2, '0');
+        const year = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+        return `${year}-${month}-${day}`;
+      }
     }
   }
-  // Check if YYYY-MM-DD
+  // Check if contains '-'
   if (trimmed.includes('-')) {
     const parts = trimmed.split('-');
-    if (parts.length === 3 && parts[0].length === 4) {
-      return trimmed;
-    }
-    // Could be DD-MM-YYYY
-    if (parts.length === 3 && parts[2].length === 4) {
-      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    if (parts.length === 3) {
+      if (parts[0].length === 4) {
+        // YYYY-MM-DD
+        return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+      } else if (parts[2].length === 4) {
+        // DD-MM-YYYY
+        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+      }
     }
   }
   return trimmed;
 }
 
-// Parse CSV text respecting quoted fields
+// Check if content is HTML-based (e.g. machine .xls or .html export)
+export function isHTMLContent(content: string): boolean {
+  const lower = content.slice(0, 1000).toLowerCase();
+  return lower.includes('<html') || lower.includes('<table') || lower.includes('<tr');
+}
+
+// Parse HTML Table to 2D array of string cells
+export function parseHTMLTableToRows(htmlText: string): string[][] {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlText, 'text/html');
+    const trElements = doc.querySelectorAll('tr');
+    const tableData: string[][] = [];
+
+    trElements.forEach(tr => {
+      const cells = tr.querySelectorAll('th, td');
+      if (cells.length > 0) {
+        const rowData: string[] = [];
+        cells.forEach(cell => {
+          // Normalize whitespace and non-breaking spaces
+          const text = (cell.textContent || '').replace(/\u00a0/g, ' ').trim();
+          rowData.push(text);
+        });
+        if (rowData.some(c => c !== '')) {
+          tableData.push(rowData);
+        }
+      }
+    });
+
+    return tableData;
+  } catch (err) {
+    console.error('Failed to parse HTML table:', err);
+    return [];
+  }
+}
+
+// Parse standard CSV text respecting quoted fields
 export function parseCSVToRows(csvText: string): string[][] {
   const lines: string[][] = [];
   const rawLines = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -156,26 +220,31 @@ export function parseCSVToRows(csvText: string): string[][] {
 }
 
 /**
- * Main parser: takes raw CSV text and extracts structured biometric rows
+ * Main parser: takes raw file text (CSV, TXT, or machine-exported HTML/XLS)
+ * and extracts structured biometric rows
  */
-export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
-  const table = parseCSVToRows(csvText);
+export function parseBiometricCSV(fileContent: string): RawBiometricRow[] {
+  // 1. Convert file content to 2D string array
+  const table = isHTMLContent(fileContent)
+    ? parseHTMLTableToRows(fileContent)
+    : parseCSVToRows(fileContent);
+
   if (table.length === 0) return [];
 
-  // Find header row by detecting expected keywords
+  // 2. Find header row by detecting expected keywords
   let headerIndex = -1;
-  for (let i = 0; i < Math.min(table.length, 10); i++) {
+  for (let i = 0; i < Math.min(table.length, 15); i++) {
     const rowStr = table[i].join(' ').toLowerCase();
     if (
-      (rowStr.includes('first name') || rowStr.includes('name')) &&
-      (rowStr.includes('date') || rowStr.includes('employee') || rowStr.includes('punch'))
+      (rowStr.includes('name') || rowStr.includes('employee') || rowStr.includes('ac-no')) &&
+      (rowStr.includes('date') || rowStr.includes('time') || rowStr.includes('punch') || rowStr.includes('device'))
     ) {
       headerIndex = i;
       break;
     }
   }
 
-  // Fallback: If header not found by name, assume row 0 if it has 'date'
+  // Fallback: search for row containing 'date'
   if (headerIndex === -1) {
     headerIndex = table.findIndex(r => r.some(c => c.toLowerCase().includes('date')));
   }
@@ -183,7 +252,7 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
 
   const headers = table[headerIndex].map(h => h.trim().toLowerCase());
 
-  // Helper to find column index with multiple candidate names
+  // Helper to find column index with candidate names
   const findCol = (...candidates: string[]): number => {
     for (const c of candidates) {
       const idx = headers.findIndex(h => h === c.toLowerCase() || h.includes(c.toLowerCase()));
@@ -192,15 +261,18 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
     return -1;
   };
 
+  const colName = findCol('name', 'full name', 'employee name');
   const colFirstName = findCol('first name', 'fname', 'first_name');
   const colLastName = findCol('last name', 'lname', 'last_name', 'surname');
-  const colEmployee = findCol('employee', 'ac-no', 'emp no', 'badge', 'id', 'user id');
+  const colEmployee = findCol('employee no.', 'employee no', 'emp no', 'emp no.', 'ac-no', 'employee', 'badge', 'id', 'user id');
   const colDepartment = findCol('department', 'departme', 'dept');
   const colDate = findCol('date', 'punch date', 'work date');
+  const colTime = findCol('time', 'punch time', 'clock time');
+  const colDevice = findCol('device', 'terminal', 'location');
   const colDutyTime = findCol('duty time', 'timetable', 'shift');
   const colPunchIn = findCol('punch in', 'clock in', 'in time', 'in');
   const colPunchOut = findCol('punch out', 'clock out', 'out time', 'out');
-  const colPlannedHours = findCol('duty time', 'expected hours'); // Later occurrence or duty hours
+  const colPlannedHours = findCol('duty time', 'expected hours');
   const colWorkTime = findCol('work time', 'worktime', 'worked hours');
   const colLate = findCol('late', 'late time', 'late in');
   const colEarly = findCol('early', 'early time', 'early out');
@@ -209,6 +281,138 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
   const colActualTime = findCol('actual time', 'actualtime', 'total work');
   const colException = findCol('exception', 'exceptions', 'remark', 'anomalies');
 
+  // ─── Format Check: Raw Punch Log (e.g. Name, Emp No, Dept, Date, Time, Device) ───
+  const isRawPunchLog = colTime !== -1 && colPunchIn === -1;
+
+  if (isRawPunchLog) {
+    // Collect all raw punch events
+    interface PunchEvent {
+      fullName: string;
+      employeeBadge: string;
+      department?: string;
+      rawDate: string;
+      dateISO: string;
+      timeStr: string;
+      timeMins: number;
+      device?: string;
+    }
+
+    const events: PunchEvent[] = [];
+
+    for (let i = headerIndex + 1; i < table.length; i++) {
+      const row = table[i];
+      if (row.length === 0 || row.every(c => !c.trim())) continue;
+
+      const employeeBadge = colEmployee !== -1 ? (row[colEmployee] || '').trim() : '';
+      let fullName = colName !== -1 ? (row[colName] || '').trim() : '';
+      if (!fullName) {
+        const fn = colFirstName !== -1 ? (row[colFirstName] || '').trim() : '';
+        const ln = colLastName !== -1 ? (row[colLastName] || '').trim() : '';
+        fullName = `${fn} ${ln}`.trim();
+      }
+      if (!fullName && employeeBadge) {
+        fullName = `Employee #${employeeBadge}`;
+      }
+
+      const rawDate = colDate !== -1 ? (row[colDate] || '').trim() : '';
+      const dateISO = parseDateToISO(rawDate);
+      const timeStr = colTime !== -1 ? (row[colTime] || '').trim() : '';
+      const timeMins = parseTimeToMinutes(timeStr);
+      const department = colDepartment !== -1 ? (row[colDepartment] || '').trim() : undefined;
+      const device = colDevice !== -1 ? (row[colDevice] || '').trim() : undefined;
+
+      if (dateISO && (employeeBadge || fullName) && timeStr) {
+        events.push({
+          fullName,
+          employeeBadge,
+          department,
+          rawDate,
+          dateISO,
+          timeStr,
+          timeMins,
+          device
+        });
+      }
+    }
+
+    // Group events by (employeeBadge/fullName + dateISO)
+    const grouped = new Map<string, PunchEvent[]>();
+    for (const ev of events) {
+      const key = `${ev.employeeBadge || ev.fullName}__${ev.dateISO}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, []);
+      }
+      grouped.get(key)!.push(ev);
+    }
+
+    const aggregatedRows: RawBiometricRow[] = [];
+
+    for (const [, dayEvents] of grouped.entries()) {
+      if (dayEvents.length === 0) continue;
+      // Sort punches chronologically by minutes
+      dayEvents.sort((a, b) => a.timeMins - b.timeMins);
+
+      const firstEv = dayEvents[0];
+      const lastEv = dayEvents[dayEvents.length - 1];
+
+      const punchIn = firstEv.timeStr;
+      const punchOut = dayEvents.length > 1 ? lastEv.timeStr : null;
+
+      // Work duration in hours
+      let actualHours = 0;
+      if (punchOut && lastEv.timeMins > firstEv.timeMins) {
+        actualHours = Number(((lastEv.timeMins - firstEv.timeMins) / 60).toFixed(2));
+      }
+
+      // Late calculation against standard 08:30 AM duty start (510 minutes)
+      const standardDutyStart = 510; // 08:30 AM
+      let lateMinutes = 0;
+      if (firstEv.timeMins > standardDutyStart) {
+        lateMinutes = firstEv.timeMins - standardDutyStart;
+      }
+
+      // Overtime calculation: work exceeding 9 hours
+      let overtimeHours = 0;
+      if (actualHours > 9) {
+        overtimeHours = Number((actualHours - 9).toFixed(2));
+      }
+
+      const isMissingPunch = !punchOut || dayEvents.length === 1;
+
+      aggregatedRows.push({
+        firstName: firstEv.fullName.split(' ')[0] || '',
+        lastName: firstEv.fullName.split(' ').slice(1).join(' ') || '',
+        fullName: firstEv.fullName,
+        employeeBadge: firstEv.employeeBadge,
+        department: firstEv.department,
+        dateStr: firstEv.rawDate,
+        dateISO: firstEv.dateISO,
+        dutyTimeStr: '08:30 AM - 06:00 PM',
+        punchIn,
+        punchOut,
+        plannedHoursStr: '09:30',
+        workTimeStr: actualHours > 0 ? `${Math.floor(actualHours)}:${Math.round((actualHours % 1) * 60).toString().padStart(2, '0')}` : undefined,
+        lateStr: lateMinutes > 0 ? `${Math.floor(lateMinutes / 60)}:${(lateMinutes % 60).toString().padStart(2, '0')}` : '0:00',
+        lateMinutes,
+        earlyStr: '0:00',
+        earlyMinutes: 0,
+        overtimeStr: overtimeHours > 0 ? `${overtimeHours.toFixed(1)}h` : '0:00',
+        overtimeHours,
+        absentStr: '0:00',
+        actualTimeStr: actualHours > 0 ? `${actualHours.toFixed(2)}h` : undefined,
+        actualHours,
+        exceptionCount: isMissingPunch ? 1 : 0,
+        isMissingPunch,
+        isAbsent: false,
+        isPresent: true,
+        device: firstEv.device
+      });
+    }
+
+    return aggregatedRows;
+  }
+
+  // ─── Format 2: Daily Summary Sheet (Pre-calculated In, Out, Late, Work Time) ───
   const parsedRows: RawBiometricRow[] = [];
 
   for (let i = headerIndex + 1; i < table.length; i++) {
@@ -217,8 +421,10 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
 
     const firstName = colFirstName !== -1 ? row[colFirstName] || '' : '';
     const lastName = colLastName !== -1 ? row[colLastName] || '' : '';
-    const fullName = `${firstName} ${lastName}`.trim() || 'Employee';
+    let fullName = colName !== -1 ? row[colName] || '' : `${firstName} ${lastName}`.trim();
     const employeeBadge = colEmployee !== -1 ? row[colEmployee] || '' : '';
+    if (!fullName && employeeBadge) fullName = `Employee #${employeeBadge}`;
+
     const rawDate = colDate !== -1 ? row[colDate] || '' : '';
     const dateISO = parseDateToISO(rawDate);
 
@@ -256,7 +462,7 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
     parsedRows.push({
       firstName,
       lastName,
-      fullName,
+      fullName: fullName || 'Employee',
       employeeBadge,
       department: colDepartment !== -1 ? row[colDepartment] : undefined,
       dateStr: rawDate,
@@ -278,7 +484,8 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
       exceptionCount,
       isMissingPunch,
       isAbsent,
-      isPresent
+      isPresent,
+      device: colDevice !== -1 ? row[colDevice] : undefined
     });
   }
 
@@ -287,6 +494,7 @@ export function parseBiometricCSV(csvText: string): RawBiometricRow[] {
 
 /**
  * Reconciles parsed biometric rows with system profiles & approved leave requests
+ * Optionally overrides matching with a selected targetEmployeeId
  */
 export function reconcileBiometricAttendance(
   rawRows: RawBiometricRow[],
@@ -304,13 +512,20 @@ export function reconcileBiometricAttendance(
     start_date: string;
     end_date: string;
     status: string;
-  }> = []
+  }> = [],
+  targetEmployeeId?: string | null
 ): EmployeeMonthlySummary[] {
-  // Group rows by employeeBadge
+  // If targetEmployeeId is specified, map all rows directly to this target employee
+  const targetProfile = targetEmployeeId ? profiles.find(p => p.id === targetEmployeeId) : null;
+
+  // Group rows by employeeBadge (or single target employee key)
   const groups = new Map<string, RawBiometricRow[]>();
 
   for (const row of rawRows) {
-    const key = row.employeeBadge || row.fullName;
+    const key = targetProfile
+      ? targetProfile.id
+      : (row.employeeBadge || row.fullName);
+
     if (!groups.has(key)) {
       groups.set(key, []);
     }
@@ -319,35 +534,40 @@ export function reconcileBiometricAttendance(
 
   const summaries: EmployeeMonthlySummary[] = [];
 
-  for (const [badge, rows] of groups.entries()) {
-    // Attempt match with profiles
-    const matched = profiles.find(p => {
-      // 1. Match by employee_code
-      if (p.employee_code) {
-        const cleanEmpCode = p.employee_code.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const cleanBadge = badge.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (cleanEmpCode === cleanBadge) return true;
-        // e.g. "EMP-023" vs "23"
-        const numInProfile = cleanEmpCode.replace(/\D/g, '');
-        const numInBadge = cleanBadge.replace(/\D/g, '');
-        if (numInProfile && numInBadge && parseInt(numInProfile, 10) === parseInt(numInBadge, 10)) {
+  for (const [badgeKey, rows] of groups.entries()) {
+    let matched = targetProfile || null;
+
+    if (!matched) {
+      // Attempt match with profiles
+      matched = profiles.find(p => {
+        // 1. Match by employee_code
+        if (p.employee_code) {
+          const cleanEmpCode = p.employee_code.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const cleanBadge = badgeKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (cleanEmpCode === cleanBadge) return true;
+          // e.g. "EMP-023" vs "23"
+          const numInProfile = cleanEmpCode.replace(/\D/g, '');
+          const numInBadge = cleanBadge.replace(/\D/g, '');
+          if (numInProfile && numInBadge && parseInt(numInProfile, 10) === parseInt(numInBadge, 10)) {
+            return true;
+          }
+        }
+        // 2. Match by full_name
+        const profileName = (p.full_name || '').toLowerCase().trim();
+        const sampleRow = rows[0];
+        const rowName = sampleRow.fullName.toLowerCase().trim();
+        if (profileName && rowName && (profileName.includes(rowName) || rowName.includes(profileName))) {
           return true;
         }
-      }
-      // 2. Match by full_name
-      const profileName = (p.full_name || '').toLowerCase().trim();
-      const sampleRow = rows[0];
-      const rowName = sampleRow.fullName.toLowerCase().trim();
-      if (profileName && rowName && (profileName.includes(rowName) || rowName.includes(profileName))) {
-        return true;
-      }
-      return false;
-    });
+        return false;
+      }) || null;
+    }
 
     const firstRow = rows[0];
     const employeeName = matched?.full_name || firstRow.fullName;
     const department = matched?.department || firstRow.department || 'Operations';
     const profileId = matched?.id || null;
+    const displayBadge = matched?.employee_code || firstRow.employeeBadge || badgeKey;
 
     // Process each day
     const reconciledDays: ReconciledAttendanceDay[] = [];
@@ -429,7 +649,7 @@ export function reconcileBiometricAttendance(
     const netPayableDays = Math.max(0, totalDaysInSheet - absentDaysCount);
 
     summaries.push({
-      employeeBadge: badge,
+      employeeBadge: displayBadge,
       matchedProfileId: profileId,
       employeeName,
       department,

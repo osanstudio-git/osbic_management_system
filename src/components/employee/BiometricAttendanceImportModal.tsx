@@ -1,10 +1,10 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   UploadCloud, FileSpreadsheet, AlertTriangle, CheckCircle2,
   Calendar, Users, Clock, ArrowRight, X, ChevronDown, ChevronUp,
   Download, RefreshCw, Check, Sparkles, AlertCircle, ShieldAlert,
-  UserCheck, ExternalLink, HelpCircle
+  UserCheck, ExternalLink, HelpCircle, User
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { format, parseISO } from 'date-fns';
@@ -52,6 +52,8 @@ export default function BiometricAttendanceImportModal({
   const isRtl = i18n.dir() === 'rtl';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [importScope, setImportScope] = useState<'all' | 'single'>('all');
+  const [targetEmployeeId, setTargetEmployeeId] = useState<string>('');
   const [selectedMonth, setSelectedMonth] = useState<string>(format(new Date(), 'yyyy-MM'));
   const [fileName, setFileName] = useState<string | null>(null);
   const [rawRows, setRawRows] = useState<RawBiometricRow[]>([]);
@@ -68,11 +70,13 @@ export default function BiometricAttendanceImportModal({
     setRawRows([]);
     setSummaries([]);
     setExpandedEmployeeBadge(null);
+    setImportScope('all');
+    setTargetEmployeeId('');
     onClose();
   };
 
-  // Process raw CSV text
-  const processCSVContent = (content: string, name: string) => {
+  // Process raw file text (CSV, TXT, or machine HTML / XLS)
+  const processFileContent = (content: string, name: string) => {
     try {
       const parsed = parseBiometricCSV(content);
       if (parsed.length === 0) {
@@ -81,7 +85,12 @@ export default function BiometricAttendanceImportModal({
       }
       setFileName(name);
       setRawRows(parsed);
-      const reconciled = reconcileBiometricAttendance(parsed, employees, approvedLeaves);
+      const reconciled = reconcileBiometricAttendance(
+        parsed,
+        employees,
+        approvedLeaves,
+        importScope === 'single' && targetEmployeeId ? targetEmployeeId : null
+      );
       setSummaries(reconciled);
       toast.success(
         isRtl
@@ -89,10 +98,23 @@ export default function BiometricAttendanceImportModal({
           : `Extracted attendance for ${reconciled.length} employees!`
       );
     } catch (err: any) {
-      console.error('CSV Parsing Error:', err);
+      console.error('File Parsing Error:', err);
       toast.error(err.message || 'Failed to parse biometric file');
     }
   };
+
+  // Re-run reconciliation reactively when importScope or targetEmployeeId changes
+  useEffect(() => {
+    if (rawRows.length > 0) {
+      const reconciled = reconcileBiometricAttendance(
+        rawRows,
+        employees,
+        approvedLeaves,
+        importScope === 'single' && targetEmployeeId ? targetEmployeeId : null
+      );
+      setSummaries(reconciled);
+    }
+  }, [importScope, targetEmployeeId]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -100,7 +122,7 @@ export default function BiometricAttendanceImportModal({
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target?.result as string;
-      processCSVContent(text, file.name);
+      processFileContent(text, file.name);
     };
     reader.readAsText(file);
   };
@@ -113,7 +135,7 @@ export default function BiometricAttendanceImportModal({
     const reader = new FileReader();
     reader.onload = (event) => {
       const text = event.target?.result as string;
-      processCSVContent(text, file.name);
+      processFileContent(text, file.name);
     };
     reader.readAsText(file);
   };
@@ -256,8 +278,8 @@ export default function BiometricAttendanceImportModal({
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {isRtl
-                  ? 'رفع ملف CSV/Excel المستخرج من جهاز البصمة لحساب ساعات العمل، التأخير، الإجازات، والغياب'
-                  : 'Upload machine-generated CSV to auto-extract work hours, late penalties, leaves & net payroll days'}
+                  ? 'رفع ملف CSV / Excel / HTML المستخرج من جهاز البصمة لحساب ساعات العمل، التأخير، الإجازات، والغياب'
+                  : 'Upload machine-generated CSV, XLS or HTML to auto-extract work hours, late penalties, leaves & net payroll days'}
               </p>
             </div>
           </div>
@@ -269,8 +291,102 @@ export default function BiometricAttendanceImportModal({
           </button>
         </div>
 
-        {/* Month Selector & Upload Zone */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6">
+        {/* Modal Body */}
+        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+          {/* 1. Import Scope Selector: Entire Company vs Specific Employee */}
+          <div className="p-4 rounded-2xl bg-muted/20 border border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-foreground block">
+                {isRtl ? 'نطاق الاستيراد (Import Target)' : 'Import Target Scope'}
+              </span>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {isRtl
+                  ? 'استيراد كشف الشركة بالكامل أو تخصيص ملف البصمة لموظف محدد مباشرة'
+                  : 'Process company-wide punch report or link all punches directly to a specific employee'}
+              </p>
+            </div>
+
+            <div className="inline-flex p-1 rounded-xl bg-card border border-border shrink-0">
+              <button
+                type="button"
+                onClick={() => setImportScope('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  importScope === 'all'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Users size={13} />
+                <span>{isRtl ? 'كافة الموظفين' : 'All Staff (Auto-match)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportScope('single')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                  importScope === 'single'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <UserCheck size={13} />
+                <span>{isRtl ? 'موظف محدد' : 'Specific Employee'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Specific Employee Selector (When Single Employee Mode Active) */}
+          <AnimatePresence>
+            {importScope === 'single' && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="p-4 rounded-2xl bg-primary/5 border border-primary/20 space-y-2 overflow-hidden"
+              >
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <User size={14} className="text-primary" />
+                    <span>{isRtl ? 'الموظف المستهدف *' : 'Target Employee *'}</span>
+                  </label>
+                  <span className="text-[10.5px] text-muted-foreground">
+                    {isRtl
+                      ? 'سيتم تسجيل كافة بصمات هذا الملف لحساب هذا الموظف'
+                      : 'All punch transactions in this file will be linked to this employee'}
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <select
+                    value={targetEmployeeId}
+                    onChange={e => setTargetEmployeeId(e.target.value)}
+                    className="w-full bg-card border border-border rounded-xl px-3.5 py-2.5 text-xs text-foreground font-medium focus:ring-2 focus:ring-primary/20 cursor-pointer shadow-inner"
+                  >
+                    <option value="">
+                      {isRtl ? '── اضغط لاختيار الموظف من القائمة ──' : '── Select Employee from directory ──'}
+                    </option>
+                    {employees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.full_name} ({emp.employee_code || 'EMP'}) • {emp.department || 'Operations'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {targetEmployeeId && (
+                  <div className="flex items-center gap-2 pt-1 text-[11px] text-emerald-400">
+                    <CheckCircle2 size={13} />
+                    <span>
+                      {isRtl
+                        ? `تم تحديد: ${employees.find(e => e.id === targetEmployeeId)?.full_name}`
+                        : `Target Assigned: ${employees.find(e => e.id === targetEmployeeId)?.full_name} (${employees.find(e => e.id === targetEmployeeId)?.employee_code || 'EMP'})`}
+                    </span>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* 3. Month Selector & Upload Zone */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
             <div>
               <label className="block text-xs font-bold text-foreground mb-1.5 flex items-center gap-1.5">
@@ -281,13 +397,13 @@ export default function BiometricAttendanceImportModal({
                 type="month"
                 value={selectedMonth}
                 onChange={e => setSelectedMonth(e.target.value)}
-                className="w-full bg-card border border-border rounded-xl px-3.5 py-2 text-xs font-mono text-foreground focus:ring-2 focus:ring-primary/20"
+                className="w-full bg-card border border-border rounded-xl px-3.5 py-2.5 text-xs font-mono text-foreground focus:ring-2 focus:ring-primary/20"
               />
             </div>
 
             <div className="md:col-span-2">
               <label className="block text-xs font-bold text-foreground mb-1.5">
-                {isRtl ? 'ملف البصمة المصدر من الجهاز' : 'Punch Clock Export File (.csv, .txt)'}
+                {isRtl ? 'ملف البصمة المصدر من الجهاز' : 'Punch Clock Export File (.csv, .xls, .html, .txt)'}
               </label>
               <div
                 onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
@@ -306,10 +422,10 @@ export default function BiometricAttendanceImportModal({
                   type="file"
                   ref={fileInputRef}
                   onChange={handleFileUpload}
-                  accept=".csv,.txt"
+                  accept=".csv,.txt,.xls,.html"
                   className="hidden"
                 />
-                <UploadCloud size={24} className={fileName ? 'text-emerald-400' : 'text-muted-foreground'} />
+                <UploadCloud size={26} className={fileName ? 'text-emerald-400' : 'text-muted-foreground'} />
                 <div className="text-left">
                   {fileName ? (
                     <div>
@@ -317,16 +433,18 @@ export default function BiometricAttendanceImportModal({
                         <Check size={14} /> {fileName}
                       </p>
                       <p className="text-[10px] text-muted-foreground">
-                        {rawRows.length} {isRtl ? 'سجل يومي تم تحليله' : 'daily punch records parsed'} • {isRtl ? 'انقر لتغيير الملف' : 'Click to replace file'}
+                        {rawRows.length} {isRtl ? 'سجل بصمة تم تحليله' : 'punch records parsed'} • {isRtl ? 'انقر لتغيير الملف' : 'Click to replace file'}
                       </p>
                     </div>
                   ) : (
                     <div>
                       <p className="text-xs font-bold text-foreground">
-                        {isRtl ? 'اسحب ملف .CSV هنا أو انقر للاختيار' : 'Drop punch .CSV here or browse'}
+                        {isRtl ? 'اسحب ملف .CSV / .XLS / .HTML هنا أو انقر للاختيار' : 'Drop punch file (.csv, .xls, .html, .txt) here or browse'}
                       </p>
                       <p className="text-[10px] text-muted-foreground">
-                        {isRtl ? 'يتطابق تلقائياً مع جداول ZKTeco / Hikvision / Realand' : 'Matches AC-No, Clock-In, Clock-Out, Work time, Exceptions'}
+                        {isRtl
+                          ? 'يدعم تقارير ZKTeco / Hikvision / BioTime و سجلات البصمة وساعات الدوام'
+                          : 'Compatible with ZKTeco, Hikvision, BioTime, Anviz, and raw transaction logs'}
                       </p>
                     </div>
                   )}
@@ -335,9 +453,9 @@ export default function BiometricAttendanceImportModal({
             </div>
           </div>
 
-          {/* Reconciliation Stats Strip (When Parsed) */}
+          {/* 4. Reconciliation Stats Strip (When Parsed) */}
           {summaries.length > 0 && (
-            <div className="space-y-4">
+            <div className="space-y-4 pt-2">
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                 <div className="p-3.5 rounded-2xl bg-muted/30 border border-border/80">
                   <div className="flex items-center justify-between text-muted-foreground mb-1">
