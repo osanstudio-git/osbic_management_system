@@ -270,6 +270,47 @@ export function useAssetKits(branchId?: string | null) {
   });
 }
 
+// ─── Query: Public Asset Lookup by Asset Tag (Unauthenticated Verification) ──
+export function usePublicAssetByTag(assetTag?: string | null) {
+  return useQuery({
+    queryKey: ['public_asset_lookup', assetTag],
+    enabled: !!assetTag,
+    queryFn: async (): Promise<Asset | null> => {
+      if (!assetTag) return null;
+      const { data, error } = await supabase
+        .from('assets')
+        .select(`
+          *,
+          branch:branches(id, name, code),
+          assignments:asset_assignments(
+            id,
+            assignment_code,
+            employee_id,
+            assigned_at,
+            handover_condition,
+            employee_acknowledged,
+            returned_at,
+            employee:profiles!employee_id(id, full_name, employee_code, department, avatar_url, phone)
+          )
+        `)
+        .ilike('asset_tag', assetTag.trim())
+        .maybeSingle();
+
+      if (error) {
+        console.warn('Public asset lookup error:', error);
+        throw error;
+      }
+      if (!data) return null;
+
+      const activeAssignment = (data.assignments || []).find((a: any) => !a.returned_at);
+      return {
+        ...data,
+        current_assignment: activeAssignment || null
+      } as Asset;
+    }
+  });
+}
+
 // ─── Query: Complete Assignment Audit History ────────────────────────────────
 export function useAssetAssignmentsHistory(params: {
   assetId?: string | null;
@@ -395,8 +436,23 @@ export function useAssignAsset() {
       handover_condition?: 'new' | 'good' | 'fair' | 'damaged';
       kit_id?: string | null;
       notes?: string | null;
+      assigned_at?: string | null;
     }) => {
       const logCode = `LOG-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
+
+      let finalAssignedAt = new Date().toISOString();
+      if (payload.assigned_at) {
+        const d = new Date(payload.assigned_at);
+        if (!isNaN(d.getTime())) {
+          if (payload.assigned_at.length === 10) {
+            const now = new Date();
+            d.setHours(now.getHours(), now.getMinutes(), now.getSeconds());
+            finalAssignedAt = d.toISOString();
+          } else {
+            finalAssignedAt = d.toISOString();
+          }
+        }
+      }
 
       // 1. Create active assignment record
       const { data: assignment, error: assignError } = await supabase
@@ -410,7 +466,7 @@ export function useAssignAsset() {
           handover_condition: payload.handover_condition || 'good',
           notes: payload.notes || null,
           employee_acknowledged: false,
-          assigned_at: new Date().toISOString()
+          assigned_at: finalAssignedAt
         })
         .select()
         .single();

@@ -34,6 +34,9 @@ export const AssignAssetModal: React.FC<AssignAssetModalProps> = ({
   const [handoverCondition, setHandoverCondition] = useState<'new' | 'good' | 'fair' | 'damaged'>(
     asset?.condition === 'needs_repair' ? 'fair' : (asset?.condition || 'good')
   );
+  const [handoverDate, setHandoverDate] = useState<string>(
+    new Date().toISOString().split('T')[0]
+  );
   const [notes, setNotes] = useState<string>('');
 
   const filteredEmployees = employees.filter((emp: any) => {
@@ -67,7 +70,8 @@ export const AssignAssetModal: React.FC<AssignAssetModalProps> = ({
         employee_id: selectedEmployeeId,
         assigned_by: profile.id,
         handover_condition: handoverCondition,
-        notes: notes.trim() || null
+        notes: notes.trim() || null,
+        assigned_at: handoverDate || undefined
       });
       if (onSuccess) onSuccess();
       onClose();
@@ -207,10 +211,10 @@ export const AssignAssetModal: React.FC<AssignAssetModalProps> = ({
                   Handover Date
                 </label>
                 <input
-                  type="text"
-                  disabled
-                  value={new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
-                  className="w-full bg-muted/20 border border-border rounded-xl px-3 py-2 text-xs text-muted-foreground font-mono"
+                  type="date"
+                  value={handoverDate}
+                  onChange={(e) => setHandoverDate(e.target.value)}
+                  className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-foreground focus:border-primary outline-none font-mono cursor-pointer"
                 />
               </div>
             </div>

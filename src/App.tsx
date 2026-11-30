@@ -86,6 +86,7 @@ import JobIncomeExpenses from './pages/employee/accounts/JobIncomeExpenses';
 import ClientReceivables from './pages/employee/accounts/ClientReceivables';
 import GovFeesAudit from './pages/employee/accounts/GovFeesAudit';
 import AssetsManagement from './pages/employee/AssetsManagement';
+import PublicAssetVerification from './pages/public/PublicAssetVerification';
 // i18n
 import './i18n/config';
 
@@ -462,6 +463,8 @@ function App() {
           <Routes>
             {/* Public Routes */}
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/verify-asset/:tag" element={<PublicAssetVerification />} />
+            <Route path="/verify/asset/:tag" element={<PublicAssetVerification />} />
             <Route path="/" element={<Navigate to="/admin" replace />} />
 
             {/* Admin Portal */}
