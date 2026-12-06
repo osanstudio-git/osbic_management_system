@@ -263,16 +263,47 @@ export function useMarketingIntegrations(branchId?: string | null) {
         'branch_id' | 'capture_lead_forms' | 'capture_ig_messages' | 'capture_whatsapp' | 'auto_assign_strategy' | 'default_assignee_id' | 'meta_pixel_id'
       >>;
     }) => {
-      const { error } = await (supabase.from('marketing_integrations') as any)
-        .update({ ...params.updates, updated_at: new Date().toISOString() })
-        .eq('id', params.id);
+      const u = params.updates;
+      const { data, error } = await (supabase.rpc as any)('update_marketing_integration_settings', {
+        p_id: params.id,
+        p_branch_id: u.branch_id ?? null,
+        p_has_branch_id: 'branch_id' in u,
+        p_capture_lead_forms: u.capture_lead_forms ?? null,
+        p_capture_ig_messages: u.capture_ig_messages ?? null,
+        p_capture_whatsapp: u.capture_whatsapp ?? null,
+        p_auto_assign_strategy: u.auto_assign_strategy ?? null,
+        p_default_assignee_id: u.default_assignee_id ?? null,
+        p_has_default_assignee_id: 'default_assignee_id' in u,
+        p_meta_pixel_id: u.meta_pixel_id ?? null,
+        p_has_meta_pixel_id: 'meta_pixel_id' in u,
+      });
       if (error) throw error;
+      if (!data || (Array.isArray(data) && data.length === 0)) {
+        throw new Error('Could not save channel setting. Please run the latest database migration.');
+      }
+      return Array.isArray(data) ? data[0] : data;
+    },
+    onMutate: async (params) => {
+      await queryClient.cancelQueries({ queryKey: ['marketing', 'integrations'] });
+      const previous = queryClient.getQueryData<MarketingIntegration[]>(['marketing', 'integrations']);
+      if (previous) {
+        queryClient.setQueryData<MarketingIntegration[]>(
+          ['marketing', 'integrations'],
+          previous.map((item) => (item.id === params.id ? { ...item, ...params.updates } : item))
+        );
+      }
+      return { previous };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['marketing', 'integrations'] });
-      toast.success('Channel routing updated');
+      toast.success('Channel settings saved');
     },
-    onError: (err: any) => toast.error(err.message || 'Failed to update channel'),
+    onError: (err: any, _params, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(['marketing', 'integrations'], context.previous);
+      }
+      toast.error(err.message || 'Failed to save channel settings');
+    },
   });
 
   // 7. Re-subscribe Page Webhook

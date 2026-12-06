@@ -43,6 +43,45 @@ interface MarketingChannelsPanelProps {
 
 const normalizeDigits = (val?: string | null) => (val || '').replace(/\D/g, '');
 
+const IntegrationAvatar = ({
+  url,
+  name,
+  hasInstagram,
+}: {
+  url?: string | null;
+  name: string;
+  hasInstagram: boolean;
+}) => {
+  const [imgError, setImgError] = useState(false);
+
+  if (url && !imgError) {
+    return (
+      <img
+        src={url}
+        alt={name}
+        onError={() => setImgError(true)}
+        className="w-12 h-12 rounded-2xl object-cover border border-border/80 bg-muted shrink-0"
+      />
+    );
+  }
+
+  const initials = (name || 'OS')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('');
+
+  return (
+    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500/20 via-purple-500/15 to-pink-500/20 border border-indigo-500/30 flex flex-col items-center justify-center text-foreground shrink-0 relative">
+      <span className="text-xs font-extrabold tracking-tight">{initials || 'OS'}</span>
+      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-card border border-border flex items-center justify-center text-pink-400">
+        {hasInstagram ? <InstagramIcon size={11} /> : <FacebookIcon size={11} />}
+      </span>
+    </div>
+  );
+};
+
 export default function MarketingChannelsPanel({
   salesStaff,
   leads,
@@ -142,14 +181,14 @@ export default function MarketingChannelsPanel({
               <InstagramIcon size={22} />
             </div>
             <div>
-              <h3 className="text-base font-bold font-syne text-foreground flex items-center gap-2">
-                Connected Facebook Pages & Instagram
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Automatic Intake
+              <h3 className="text-base font-bold font-syne text-foreground flex items-center gap-2 flex-wrap">
+                Connected Facebook & Instagram
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  Auto-Sync Active
                 </span>
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Connect your Facebook Page & Instagram account once. New ad form leads, Instagram DMs, and daily ad spend flow into OSBIC automatically.
+                Connect your Facebook Page & Instagram once. New ad leads, Instagram DMs, and daily ad spend appear in OSBIC automatically.
               </p>
             </div>
           </div>
@@ -211,7 +250,7 @@ export default function MarketingChannelsPanel({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 gap-4 ${activeIntegrations.length > 1 ? 'xl:grid-cols-2' : ''}`}>
             {activeIntegrations.map((integ) => {
               const linkedLeadsCount = countLeadsForIntegration(integ);
               const isExpired = integ.status === 'expired' || (integ.token_expires_at && new Date(integ.token_expires_at) < new Date());
@@ -219,237 +258,283 @@ export default function MarketingChannelsPanel({
               return (
                 <div
                   key={integ.id}
-                  className={`p-4 rounded-2xl border transition-all space-y-4 ${
+                  className={`p-5 rounded-2xl border transition-all space-y-5 ${
                     selectedIntegrationId === integ.id
                       ? 'bg-primary/5 border-primary/50 ring-1 ring-primary/30'
                       : isExpired
                       ? 'bg-amber-500/5 border-amber-500/30'
-                      : 'bg-muted/20 border-border/80'
+                      : 'bg-muted/15 border-border/80'
                   }`}
                 >
-                  {/* Top Identity */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {integ.instagram_avatar_url ? (
-                        <img
-                          src={integ.instagram_avatar_url}
-                          alt={integ.instagram_username || integ.account_name}
-                          className="w-11 h-11 rounded-xl object-cover border border-border shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-400 shrink-0">
-                          {integ.instagram_username ? <InstagramIcon size={20} /> : <FacebookIcon size={20} />}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h4 className="text-sm font-bold text-foreground truncate">{integ.account_name}</h4>
+                  {/* 1. Header: Logo, Account Name, Clear Status Badges */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <IntegrationAvatar
+                        url={integ.instagram_avatar_url}
+                        name={integ.account_name}
+                        hasInstagram={Boolean(integ.instagram_username)}
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-base font-bold text-foreground truncate">{integ.account_name}</h4>
                           {integ.instagram_username && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/15 text-pink-400 border border-pink-500/25">
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-pink-500/15 text-pink-400 border border-pink-500/25">
                               @{integ.instagram_username}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-muted-foreground mt-1">
-                          <span className="font-bold text-foreground">{linkedLeadsCount}</span> leads captured ·{' '}
-                          <span>{integ.capture_lead_forms && integ.webhook_subscribed ? 'Lead Forms: Auto-Receiving' : 'Lead Forms: Paused'}</span>
-                          {' · '}
-                          <span>{integ.ad_account_id ? 'Ad Spend: Connected' : 'Ad Spend: Not linked'}</span>
-                        </p>
-                        <details className="mt-1.5 text-[10px] text-muted-foreground">
-                          <summary className="cursor-pointer select-none hover:text-foreground font-medium">
-                            Technical details (IDs, Token & Permissions)
-                          </summary>
-                          <div className="mt-1.5 space-y-1.5 pl-2 border-l border-border/60 font-mono">
-                            <div>
-                              Page ID: {integ.external_account_id}
-                              {integ.ad_account_id ? ` · Ad Account: ${integ.ad_account_id}${integ.currency ? ` (${integ.currency})` : ''}` : ''}
-                            </div>
-                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                              <span>Meta Pixel / Dataset ID (for CAPI):</span>
-                              <input
-                                type="text"
-                                defaultValue={integ.meta_pixel_id || ''}
-                                placeholder="Paste Pixel ID"
-                                onBlur={(e) => {
-                                  const nextVal = e.target.value.trim() || null;
-                                  if (nextVal !== (integ.meta_pixel_id || null)) {
-                                    updateIntegration.mutate({ id: integ.id, updates: { meta_pixel_id: nextVal } });
-                                  }
-                                }}
-                                className="bg-card border border-border rounded px-2 py-0.5 text-[10px] font-mono text-foreground w-36 outline-none focus:border-primary"
-                              />
-                            </div>
-                            {integ.token_expires_at && (
-                              <div>Token expires: {format(new Date(integ.token_expires_at), 'dd MMM yyyy')}</div>
-                            )}
-                            {integ.scopes && integ.scopes.length > 0 && (
-                              <div className="flex flex-wrap gap-1 pt-0.5">
-                                {integ.scopes.map((sc) => (
-                                  <span key={sc} className="text-[9.5px] text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded">
-                                    {sc}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </details>
+                        <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold border ${
+                              isExpired
+                                ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                : integ.webhook_subscribed
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                            }`}
+                          >
+                            {isExpired ? 'Reconnect Needed' : integ.webhook_subscribed ? '● Live Sync ON' : 'Sync Off'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-card border border-border text-foreground font-semibold">
+                            {linkedLeadsCount} {linkedLeadsCount === 1 ? 'Lead' : 'Leads'} Captured
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full border font-semibold ${
+                              integ.ad_account_id
+                                ? 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                                : 'bg-card text-muted-foreground border-border'
+                            }`}
+                          >
+                            {integ.ad_account_id ? 'Ad Spend Connected' : 'Ad Account Not Linked'}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {onSelectIntegration && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectIntegration(selectedIntegrationId === integ.id ? null : integ.id)}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border cursor-pointer transition-colors ${
-                            selectedIntegrationId === integ.id
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-card text-muted-foreground border-border hover:text-foreground'
-                          }`}
-                        >
-                          {selectedIntegrationId === integ.id ? 'Filtering Below' : 'View Data'}
-                        </button>
-                      )}
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                          isExpired
-                            ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                            : integ.webhook_subscribed
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                            : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                    {onSelectIntegration && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectIntegration(selectedIntegrationId === integ.id ? null : integ.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors self-start sm:self-center shrink-0 ${
+                          selectedIntegrationId === integ.id
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-card text-foreground border-border hover:border-primary/40'
                         }`}
                       >
-                        {isExpired ? 'Reconnect Needed' : integ.webhook_subscribed ? '● Auto-Receiving ON' : 'Auto-Receive Off'}
+                        {selectedIntegrationId === integ.id ? 'Showing Leads Below' : 'View Leads'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 2. Two-Column Structured Settings */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Left Box: Where New Leads Go */}
+                    <div className="p-3.5 rounded-xl bg-card/70 border border-border/70 space-y-3">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                        Where New Leads Go
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div>
+                          <label className="text-[11px] font-semibold text-foreground block mb-1">
+                            Branch
+                          </label>
+                          <select
+                            value={integ.branch_id || ''}
+                            onChange={(e) =>
+                              updateIntegration.mutate({
+                                id: integ.id,
+                                updates: { branch_id: e.target.value || null },
+                              })
+                            }
+                            className="w-full bg-card border border-border rounded-xl px-2.5 py-2 text-xs text-foreground"
+                          >
+                            <option value="">All / Main Office</option>
+                            {branches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[11px] font-semibold text-foreground block mb-1">
+                            Assign Leads To
+                          </label>
+                          <select
+                            value={integ.auto_assign_strategy}
+                            onChange={(e) =>
+                              updateIntegration.mutate({
+                                id: integ.id,
+                                updates: { auto_assign_strategy: e.target.value as any },
+                              })
+                            }
+                            className="w-full bg-card border border-border rounded-xl px-2.5 py-2 text-xs text-foreground"
+                          >
+                            <option value="unassigned">Keep Unassigned (Manual)</option>
+                            <option value="round_robin">Auto-Share Evenly (Sales Team)</option>
+                            <option value="specific_rep">Always Assign to One Person</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {integ.auto_assign_strategy === 'specific_rep' && (
+                        <div>
+                          <label className="text-[11px] font-semibold text-foreground block mb-1">
+                            Select Salesperson
+                          </label>
+                          <select
+                            value={integ.default_assignee_id || ''}
+                            onChange={(e) =>
+                              updateIntegration.mutate({
+                                id: integ.id,
+                                updates: { default_assignee_id: e.target.value || null },
+                              })
+                            }
+                            className="w-full bg-card border border-border rounded-xl px-2.5 py-2 text-xs text-foreground"
+                          >
+                            <option value="">-- Choose Salesperson --</option>
+                            {salesStaff.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.full_name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Box: What to Capture Automatically */}
+                    <div className="p-3.5 rounded-xl bg-card/70 border border-border/70 space-y-2.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                        What to Capture Automatically
+                      </div>
+
+                      <label
+                        className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                          integ.capture_lead_forms
+                            ? 'bg-emerald-500/10 border-emerald-500/30'
+                            : 'bg-muted/20 border-border/60 hover:border-border'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(integ.capture_lead_forms)}
+                            onChange={(e) =>
+                              updateIntegration.mutate({
+                                id: integ.id,
+                                updates: { capture_lead_forms: e.target.checked },
+                              })
+                            }
+                            className="mt-0.5 rounded border-border accent-emerald-500 cursor-pointer"
+                          />
+                          <div>
+                            <div className="text-xs font-bold text-foreground">Facebook & Instagram Ad Forms</div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              Save leads when customers submit Instant Forms
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            integ.capture_lead_forms ? 'bg-emerald-500/20 text-emerald-400' : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {integ.capture_lead_forms ? 'ON' : 'OFF'}
+                        </span>
+                      </label>
+
+                      <label
+                        className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                          integ.capture_ig_messages
+                            ? 'bg-pink-500/10 border-pink-500/30'
+                            : 'bg-muted/20 border-border/60 hover:border-border'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(integ.capture_ig_messages)}
+                            onChange={(e) =>
+                              updateIntegration.mutate({
+                                id: integ.id,
+                                updates: { capture_ig_messages: e.target.checked },
+                              })
+                            }
+                            className="mt-0.5 rounded border-border accent-pink-500 cursor-pointer"
+                          />
+                          <div>
+                            <div className="text-xs font-bold text-foreground">Instagram Direct Messages (DMs)</div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              Save customer DMs sent to @{integ.instagram_username || 'Instagram'}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            integ.capture_ig_messages ? 'bg-pink-500/20 text-pink-400' : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {integ.capture_ig_messages ? 'ON' : 'OFF'}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* 3. Footer: Last Synced, Advanced Info & Actions */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/50 text-[11px]">
+                    <div className="space-y-1">
+                      <span className="text-muted-foreground font-mono block">
+                        {integ.last_synced_at
+                          ? `Last synced ${format(new Date(integ.last_synced_at), 'dd MMM, HH:mm')}`
+                          : 'Not synced yet'}
                       </span>
+                      <details className="text-[10.5px] text-muted-foreground">
+                        <summary className="cursor-pointer select-none hover:text-foreground font-medium">
+                          Account IDs & Pixel Settings
+                        </summary>
+                        <div className="mt-2 space-y-1.5 pl-2.5 border-l border-border/60 font-mono">
+                          <div>
+                            Page ID: {integ.external_account_id}
+                            {integ.ad_account_id ? ` · Ad Account: ${integ.ad_account_id}${integ.currency ? ` (${integ.currency})` : ''}` : ''}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                            <span>Meta Pixel ID:</span>
+                            <input
+                              type="text"
+                              defaultValue={integ.meta_pixel_id || ''}
+                              placeholder="Paste Pixel ID"
+                              onBlur={(e) => {
+                                const nextVal = e.target.value.trim() || null;
+                                if (nextVal !== (integ.meta_pixel_id || null)) {
+                                  updateIntegration.mutate({ id: integ.id, updates: { meta_pixel_id: nextVal } });
+                                }
+                              }}
+                              className="bg-card border border-border rounded px-2 py-0.5 text-[10px] font-mono text-foreground w-36 outline-none focus:border-primary"
+                            />
+                          </div>
+                          {integ.token_expires_at && (
+                            <div>Connection valid until: {format(new Date(integ.token_expires_at), 'dd MMM yyyy')}</div>
+                          )}
+                        </div>
+                      </details>
                     </div>
-                  </div>
 
-                  {/* Routing & Branch Controls */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    <div>
-                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">
-                        Assigned Branch
-                      </label>
-                      <select
-                        value={integ.branch_id || ''}
-                        onChange={(e) =>
-                          updateIntegration.mutate({
-                            id: integ.id,
-                            updates: { branch_id: e.target.value || null },
-                          })
-                        }
-                        className="w-full bg-card border border-border rounded-xl px-2.5 py-1.5 text-xs text-foreground"
-                      >
-                        <option value="">All / HQ Default</option>
-                        {branches.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">
-                        Auto-Assignment Rule
-                      </label>
-                      <select
-                        value={integ.auto_assign_strategy}
-                        onChange={(e) =>
-                          updateIntegration.mutate({
-                            id: integ.id,
-                            updates: { auto_assign_strategy: e.target.value as any },
-                          })
-                        }
-                        className="w-full bg-card border border-border rounded-xl px-2.5 py-1.5 text-xs text-foreground"
-                      >
-                        <option value="unassigned">Manual / Unassigned Queue</option>
-                        <option value="round_robin">Auto Round-Robin (Sales)</option>
-                        <option value="specific_rep">Specific Sales Consultant</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {integ.auto_assign_strategy === 'specific_rep' && (
-                    <div>
-                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">
-                        Default Sales Consultant
-                      </label>
-                      <select
-                        value={integ.default_assignee_id || ''}
-                        onChange={(e) =>
-                          updateIntegration.mutate({
-                            id: integ.id,
-                            updates: { default_assignee_id: e.target.value || null },
-                          })
-                        }
-                        className="w-full bg-card border border-border rounded-xl px-2.5 py-1.5 text-xs text-foreground"
-                      >
-                        <option value="">-- Select Sales Rep --</option>
-                        {salesStaff.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.full_name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Capture Toggles */}
-                  <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px]">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={integ.capture_lead_forms}
-                        onChange={(e) =>
-                          updateIntegration.mutate({
-                            id: integ.id,
-                            updates: { capture_lead_forms: e.target.checked },
-                          })
-                        }
-                        className="rounded border-border"
-                      />
-                      <span className="font-semibold text-foreground">FB/IG Lead Forms</span>
-                    </label>
-
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={integ.capture_ig_messages}
-                        onChange={(e) =>
-                          updateIntegration.mutate({
-                            id: integ.id,
-                            updates: { capture_ig_messages: e.target.checked },
-                          })
-                        }
-                        className="rounded border-border"
-                      />
-                      <span className="font-semibold text-foreground">Instagram DMs</span>
-                    </label>
-                  </div>
-
-                  {/* Footer Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/50 text-[10.5px]">
-                    <span className="text-muted-foreground font-mono">
-                      {integ.last_synced_at
-                        ? `Synced ${format(new Date(integ.last_synced_at), 'dd MMM HH:mm')}`
-                        : 'Never manually synced'}
-                    </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 self-end sm:self-center">
                       {!integ.webhook_subscribed && (
                         <button
                           onClick={() => resubscribeWebhook.mutate(integ.id)}
-                          className="px-2.5 py-1 rounded-lg bg-primary/15 text-primary font-bold hover:bg-primary/25 cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-primary/15 text-primary font-bold hover:bg-primary/25 cursor-pointer"
                         >
-                          Subscribe Webhook
+                          Enable Auto-Sync
                         </button>
                       )}
                       <button
                         onClick={() => syncMetaNow.mutate(integ.id)}
-                        className="px-2.5 py-1 rounded-lg bg-muted hover:bg-muted/80 text-foreground font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-card border border-border hover:bg-muted text-foreground font-bold cursor-pointer"
                       >
-                        Sync
+                        Sync Now
                       </button>
                       <button
                         onClick={() => {
@@ -457,9 +542,9 @@ export default function MarketingChannelsPanel({
                             disconnectIntegration.mutate(integ.id);
                           }
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold flex items-center gap-1 cursor-pointer"
                       >
-                        <Unlink size={11} /> Disconnect
+                        <Unlink size={12} /> Disconnect
                       </button>
                     </div>
                   </div>
@@ -479,10 +564,10 @@ export default function MarketingChannelsPanel({
             </div>
             <div>
               <h3 className="text-sm font-bold font-syne text-foreground">
-                Campaign Phone & WhatsApp Numbers
+                Ad Phone & WhatsApp Numbers
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Add any phone or WhatsApp number advertised on Instagram, Google Ads, or flyers. Click <strong>View Leads</strong> on any number to see every customer inquiry received on it.
+                Track any phone or WhatsApp number shown in Instagram, Google, or print ads. Click <strong>View Leads</strong> to see all inquiries on that number.
               </p>
             </div>
           </div>
@@ -611,11 +696,11 @@ export default function MarketingChannelsPanel({
             <table className="w-full text-left text-xs">
               <thead className="bg-muted/40 border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="py-2.5 px-3">Number</th>
-                  <th className="py-2.5 px-3">Placement Label</th>
-                  <th className="py-2.5 px-3">Platform / Type</th>
+                  <th className="py-2.5 px-3">Phone / WhatsApp</th>
+                  <th className="py-2.5 px-3">Where Shown</th>
+                  <th className="py-2.5 px-3">Channel</th>
                   <th className="py-2.5 px-3">Campaign</th>
-                  <th className="py-2.5 px-3 text-center">Inquiries Counted</th>
+                  <th className="py-2.5 px-3 text-center">Leads</th>
                   <th className="py-2.5 px-3 text-right">Action</th>
                 </tr>
               </thead>

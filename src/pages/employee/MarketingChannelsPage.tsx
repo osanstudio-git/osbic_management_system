@@ -448,14 +448,14 @@ export default function MarketingChannelsPage() {
         const adAcctCount = activeIntegrations.filter((i) => Boolean(i.ad_account_id)).length;
         return {
           title: 'Connected Channels',
-          badge: 'Setup & Routing',
-          subtitle: 'Connect Facebook Pages & Instagram profiles, configure auto-assignment, and manage advertised Campaign Numbers.',
+          badge: 'Channel Setup',
+          subtitle: 'Connect Facebook & Instagram accounts, choose where leads go, and track your ad phone & WhatsApp numbers.',
           icon: Link2,
           kpis: [
-            { label: 'Connected Pages', value: activeIntegrations.length, hint: 'Active Meta Page integrations', icon: Link2, accent: 'text-indigo-400' },
-            { label: 'Instagram Linked', value: igCount, hint: 'Connected IG Business profiles', icon: MessageCircle, accent: 'text-pink-400' },
-            { label: 'Ad Accounts Linked', value: adAcctCount, hint: 'Syncing daily ad spend', icon: DollarSign, accent: 'text-amber-400' },
-            { label: 'Campaign Numbers', value: trackingNumbers.length, hint: 'Registered call / WA numbers', icon: Phone, accent: 'text-emerald-400' },
+            { label: 'Facebook Pages', value: activeIntegrations.length, hint: 'Connected Meta Pages', icon: Link2, accent: 'text-indigo-400' },
+            { label: 'Instagram Accounts', value: igCount, hint: 'Linked IG profiles', icon: MessageCircle, accent: 'text-pink-400' },
+            { label: 'Ad Accounts', value: adAcctCount, hint: 'Syncing daily ad spend', icon: DollarSign, accent: 'text-amber-400' },
+            { label: 'Ad Numbers', value: trackingNumbers.length, hint: 'Tracked phone & WhatsApp lines', icon: Phone, accent: 'text-emerald-400' },
           ],
         };
       }
