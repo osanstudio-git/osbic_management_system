@@ -43,7 +43,10 @@ import {
    TrendingUp,
    Clock,
    UserCheck,
-   Barcode
+   Barcode,
+   Link2,
+   Phone,
+   Activity
  } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 import { TopBarNotifications } from '../components/employee/TopBarNotifications';
@@ -157,10 +160,25 @@ const NavGroupSection: React.FC<{
               if (child.path.includes('?')) {
                 const [targetPath, targetQuery] = child.path.split('?');
                 const isPathMatch = location.pathname === targetPath;
+                const currentParams = new URLSearchParams(location.search);
+                const targetParams = new URLSearchParams(targetQuery);
+
                 if (targetQuery.includes('view=expiries')) {
-                  isChildActive = isPathMatch && location.search.includes('view=expiries');
+                  isChildActive = isPathMatch && currentParams.get('view') === 'expiries';
                 } else if (targetQuery.includes('view=employees')) {
-                  isChildActive = isPathMatch && (location.search.includes('view=employees') || !location.search.includes('view=expiries'));
+                  isChildActive = isPathMatch && (currentParams.get('view') === 'employees' || currentParams.get('view') !== 'expiries');
+                } else if (targetPath === '/employee/marketing/channels') {
+                  const targetView = targetParams.get('view');
+                  const targetTab = targetParams.get('tab');
+                  const curView = currentParams.get('view');
+                  const curTab = currentParams.get('tab');
+                  if (targetView === 'connections') {
+                    isChildActive = isPathMatch && curView !== 'data' && !curTab;
+                  } else if (targetView === 'data' && targetTab) {
+                    isChildActive =
+                      isPathMatch &&
+                      (curTab === targetTab || (curView === 'data' && !curTab && targetTab === 'meta_forms'));
+                  }
                 } else {
                   isChildActive = isPathMatch && location.search.includes(targetQuery);
                 }
@@ -339,7 +357,25 @@ const EmployeeLayout: React.FC = () => {
     ] : []),
     { type: 'item' as const, key: 'messages', label: isRtl ? 'الرسائل' : 'Messages', icon: MessageSquare, path: '/employee/messages' },
     { type: 'item' as const, key: 'notifications', label: isRtl ? 'الإشعارات' : 'Notifications', icon: Bell, path: '/employee/notifications' },
-    ...(profile?.can_do_marketing ? [{ type: 'item' as const, key: 'marketing', label: isRtl ? 'التسويق والإعلانات' : 'Marketing & Ads', icon: Megaphone, path: '/employee/marketing' }] : []),
+    ...(profile?.can_do_marketing ? [
+      { type: 'item' as const, key: 'marketing', label: isRtl ? 'مركز التسويق' : 'Marketing Hub', icon: Megaphone, path: '/employee/marketing' },
+      {
+        type: 'group' as const,
+        key: 'channels_data_group',
+        label: isRtl ? 'القنوات والبيانات' : 'Channels & Data',
+        icon: Link2,
+        basePaths: ['/employee/marketing/channels'],
+        children: [
+          { key: 'connected_channels', label: isRtl ? 'القنوات المتصلة' : 'Connected Channels', icon: Link2, path: '/employee/marketing/channels?view=connections' },
+          { key: 'data_meta_forms', label: isRtl ? 'نماذج ميتا وإنستغرام' : 'Meta & IG Form Leads', icon: FileText, path: '/employee/marketing/channels?view=data&tab=meta_forms' },
+          { key: 'data_ig_dms', label: isRtl ? 'رسائل إنستغرام' : 'Instagram DMs', icon: MessageSquare, path: '/employee/marketing/channels?view=data&tab=ig_dms' },
+          { key: 'data_numbers', label: isRtl ? 'عملاء أرقام الحملات' : 'Campaign Number Leads', icon: Phone, path: '/employee/marketing/channels?view=data&tab=numbers' },
+          { key: 'data_google_web', label: isRtl ? 'عملاء جوجل والموقع' : 'Google & Website Leads', icon: Globe, path: '/employee/marketing/channels?view=data&tab=google_website' },
+          { key: 'data_ad_spend', label: isRtl ? 'إنفاق الإعلانات والتكلفة' : 'Ad Spend & Cost Per Lead', icon: BarChart3, path: '/employee/marketing/channels?view=data&tab=ad_spend' },
+          { key: 'data_activity', label: isRtl ? 'سجل الاستقبال التلقائي' : 'Auto-Receive Activity', icon: Activity, path: '/employee/marketing/channels?view=data&tab=activity' },
+        ],
+      },
+    ] : []),
 
     // 💼 Finance Selector Accordion (Accounts, Finance & Revenue, Sales Receipt Audit, Gov Outflows)
     ...(profile?.can_do_accounts || isHRAdmin ? [{
@@ -398,9 +434,9 @@ const EmployeeLayout: React.FC = () => {
     if (profile?.can_do_accounts && !profile?.is_manager && !profile?.can_do_ops && !profile?.can_do_sales && !profile?.can_do_marketing && !profile?.is_pro) {
       return ['home', 'finance_group', 'invoices', 'messages', 'profile'].includes(item.key);
     }
-    // Marketing-only staff: only Dashboard, Marketing & Ads, Reports, Messages, Profile
+    // Marketing-only staff: only Dashboard, Marketing Hub, Channels & Data Group, Reports, Messages, Profile
     if (profile?.can_do_marketing && !profile?.is_manager && !profile?.can_do_ops && !profile?.can_do_sales && !profile?.can_do_accounts && !profile?.is_pro) {
-      return ['home', 'marketing', 'reports', 'messages', 'profile'].includes(item.key);
+      return ['home', 'marketing', 'channels_data_group', 'reports', 'messages', 'profile'].includes(item.key);
     }
     if (item.key === 'pro_queue') return false;
     return true;
@@ -484,7 +520,7 @@ const EmployeeLayout: React.FC = () => {
               <NavLink
                 key={item.path}
                 to={item.path}
-                end={item.path === '/employee'}
+                end={item.path === '/employee' || item.path === '/employee/marketing'}
                 className={({ isActive }) =>
                   cn(
                     "flex items-center gap-3 px-3 py-3 rounded-xl transition-all duration-200 group text-sm font-medium",

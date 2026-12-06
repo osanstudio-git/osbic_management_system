@@ -1,7 +1,9 @@
 import { useState, useMemo, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
+import { useBranch } from '../../contexts/BranchContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Megaphone,
@@ -35,27 +37,55 @@ import {
   ThumbsDown,
   UserX,
   PhoneMissed,
-  AlertTriangle
+  AlertTriangle,
+  Link2
 } from 'lucide-react';
+
+const InstagramIcon = ({ size = 14, className = '' }: { size?: number; className?: string }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+  </svg>
+);
+
+const FacebookIcon = ({ size = 14, className = '' }: { size?: number; className?: string }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />
+  </svg>
+);
 import { format, subDays, startOfYear, startOfDay, endOfDay } from 'date-fns';
 import toast from 'react-hot-toast';
 import {
   checkOmanVisaEligibility,
   DISQUALIFICATION_REASONS
 } from '../../lib/omanVisaRestrictions';
+import { useMarketingIntegrations } from '../../hooks/employee/useMarketingIntegrations';
 
 export default function MarketingHub() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const channelsRoute = location.pathname.startsWith('/admin')
+    ? '/admin/marketing/channels'
+    : '/employee/marketing/channels';
+
   const { profile } = useAuth();
+  const { selectedBranchId } = useBranch();
+  const {
+    integrations,
+    adInsights,
+    trackingNumbers,
+    syncMetaNow,
+  } = useMarketingIntegrations(selectedBranchId);
 
   // Time & Filter states
   const [timeFilter, setTimeFilter] = useState<'all' | 'today' | '7days' | '30days' | 'year' | 'custom'>('30days');
-  const [customStartDate] = useState('');
-  const [customEndDate] = useState('');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [qualityFilter, setQualityFilter] = useState<'all' | 'quality_lead' | 'disqualified' | 'visa_ban' | 'no_response' | 'unreviewed'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [streamViewMode, setStreamViewMode] = useState<'grid' | 'table'>('grid');
-  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'live_feed' | 'sales_team' | 'sales_sla'>('overview');
   const [isAssigning, setIsAssigning] = useState(false);
 
@@ -68,27 +98,6 @@ export default function MarketingHub() {
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
   const [newLeadsSinceLoad, setNewLeadsSinceLoad] = useState(0);
   const queryClient = useQueryClient();
-
-  // Meta Webhook Details Modal
-  const [showMetaWebhookModal, setShowMetaWebhookModal] = useState(false);
-  const [isTestingWebhook, setIsTestingWebhook] = useState(false);
-
-  const handleTestMetaWebhook = async () => {
-    setIsTestingWebhook(true);
-    try {
-      const res = await fetch('https://wyzwpmwspvksgkmesaah.supabase.co/functions/v1/meta-lead-webhook?hub.mode=subscribe&hub.verify_token=osbic_meta_verify_secret_2026&hub.challenge=VERIFIED_200');
-      const text = await res.text();
-      if (res.ok && text.includes('VERIFIED_200')) {
-        toast.success('Meta Webhook Handshake Verified! Status 200 OK');
-      } else {
-        toast.error(`Verification returned: ${res.status} ${text}`);
-      }
-    } catch {
-      toast.error('Network check failed');
-    } finally {
-      setIsTestingWebhook(false);
-    }
-  };
 
   // 1. Fetch Inbound Leads with full UTM attribution
   const { data: leads, isLoading: isLoadingLeads, refetch: refetchLeads } = useQuery({
@@ -327,18 +336,27 @@ export default function MarketingHub() {
     };
   }, [queryClient]);
 
-  // Copy helper
-  const handleCopy = (text: string, fieldId: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedField(fieldId);
-    toast.success('Copied to clipboard');
-    setTimeout(() => setCopiedField(null), 2000);
+  // Helper: classify any lead into a normalized omnichannel bucket
+  const resolveLeadChannel = (l: any): 'google' | 'instagram' | 'facebook' | 'whatsapp' | 'website' | 'referral' => {
+    const plat = (l.channel_platform || '').toLowerCase();
+    const raw = (l.utm_source || l.lead_sources?.name || '').toLowerCase();
+
+    if (plat === 'instagram' || raw.includes('instagram') || raw === 'ig') return 'instagram';
+    if (plat === 'facebook' || raw.includes('facebook') || raw.includes('meta') || Boolean(l.fbclid || l.leadgen_id)) return 'facebook';
+    if (plat === 'google' || raw.includes('google') || Boolean(l.gclid)) return 'google';
+    if (plat === 'whatsapp' || raw.includes('whatsapp')) return 'whatsapp';
+    if (plat === 'website' || raw.includes('setup.osbic') || raw.includes('website') || raw.includes('landing') || Boolean(l.landing_page_url)) return 'website';
+    return 'referral';
   };
 
-  // Base Date Filtered List for Counts & Feeds
+  // Base Branch + Date Filtered List for Counts & Feeds
   const baseTimeFilteredLeads = useMemo(() => {
     if (!leads) return [];
     let list = leads;
+
+    if (selectedBranchId) {
+      list = list.filter(l => !l.branch_id || l.branch_id === selectedBranchId);
+    }
 
     const now = new Date();
     if (timeFilter === 'today') {
@@ -368,7 +386,7 @@ export default function MarketingHub() {
       }
     }
     return list;
-  }, [leads, timeFilter, customStartDate, customEndDate]);
+  }, [leads, selectedBranchId, timeFilter, customStartDate, customEndDate]);
 
   // Helper to determine Oman visa compliance & quality classification for any lead
   const getLeadIntelligence = useMemo(() => {
@@ -438,31 +456,21 @@ export default function MarketingHub() {
     return { counts, restrictedCountriesMap };
   }, [baseTimeFilteredLeads, getLeadIntelligence]);
 
-  // Dynamic Channel Counts for Tab Badges
+  // Dynamic Channel Counts for Tab Badges (separating Instagram & Facebook)
   const channelCounts = useMemo(() => {
     const counts = {
       all: baseTimeFilteredLeads.length,
       website: 0,
       google: 0,
-      meta: 0,
+      instagram: 0,
+      facebook: 0,
       whatsapp: 0,
       referral: 0,
     };
 
     for (const l of baseTimeFilteredLeads) {
-      const raw = (l.utm_source || l.lead_sources?.name || '').toLowerCase();
-      const hasGclid = Boolean(l.gclid);
-      const hasFbclid = Boolean(l.fbclid || l.leadgen_id);
-      const isGoogle = raw.includes('google') || hasGclid;
-      const isMeta = raw.includes('meta') || raw.includes('facebook') || raw.includes('instagram') || hasFbclid;
-      const isWhatsapp = raw.includes('whatsapp');
-      const isWebsite = (raw.includes('setup.osbic') || raw.includes('website') || raw.includes('landing') || Boolean(l.landing_page_url)) && !isGoogle && !isMeta;
-
-      if (isGoogle) counts.google++;
-      else if (isMeta) counts.meta++;
-      else if (isWhatsapp) counts.whatsapp++;
-      else if (isWebsite) counts.website++;
-      else counts.referral++;
+      const ch = resolveLeadChannel(l);
+      counts[ch]++;
     }
 
     return counts;
@@ -474,22 +482,7 @@ export default function MarketingHub() {
 
     // 1. Channel Filter
     if (channelFilter !== 'all') {
-      list = list.filter(l => {
-        const raw = (l.utm_source || l.lead_sources?.name || '').toLowerCase();
-        const hasGclid = Boolean(l.gclid);
-        const hasFbclid = Boolean(l.fbclid || l.leadgen_id);
-        const isGoogle = raw.includes('google') || hasGclid;
-        const isMeta = raw.includes('meta') || raw.includes('facebook') || raw.includes('instagram') || hasFbclid;
-        const isWhatsapp = raw.includes('whatsapp');
-        const isWebsite = (raw.includes('setup.osbic') || raw.includes('website') || raw.includes('landing') || Boolean(l.landing_page_url)) && !isGoogle && !isMeta;
-
-        if (channelFilter === 'google') return isGoogle;
-        if (channelFilter === 'meta') return isMeta;
-        if (channelFilter === 'whatsapp') return isWhatsapp;
-        if (channelFilter === 'website') return isWebsite;
-        if (channelFilter === 'referral') return !isGoogle && !isMeta && !isWhatsapp && !isWebsite;
-        return true;
-      });
+      list = list.filter(l => resolveLeadChannel(l) === channelFilter);
     }
 
     // 2. Quality Filter
@@ -515,6 +508,9 @@ export default function MarketingHub() {
         l.contact_email?.toLowerCase().includes(term) ||
         l.nationality?.toLowerCase().includes(term) ||
         l.utm_campaign?.toLowerCase().includes(term) ||
+        l.ad_name?.toLowerCase().includes(term) ||
+        l.source_account?.toLowerCase().includes(term) ||
+        l.receiving_phone_number?.includes(term) ||
         l.utm_term?.toLowerCase().includes(term) ||
         l.lead_code?.toLowerCase().includes(term)
       );
@@ -523,10 +519,10 @@ export default function MarketingHub() {
     return list;
   }, [baseTimeFilteredLeads, channelFilter, qualityFilter, searchTerm, getLeadIntelligence]);
 
-  // Aggregate Funnel Metrics
+  // Aggregate Funnel Metrics (prefers converted_job_id over client_id to avoid double-counting)
   const stats = useMemo(() => {
     const totalLeads = filteredLeads.length;
-    const contacted = filteredLeads.filter(l => l.status !== 'new' || Boolean(l.call_status)).length;
+    const contacted = filteredLeads.filter(l => l.status !== 'new' || Boolean(l.call_status && l.call_status.toLowerCase() !== 'pending')).length;
     const qualified = filteredLeads.filter(l => ['interested', 'qualified', 'quoted', 'negotiating', 'converted'].includes(l.status)).length;
     const quoted = filteredLeads.filter(l => ['quoted', 'negotiating', 'converted'].includes(l.status)).length;
     const converted = filteredLeads.filter(l => l.status === 'converted').length;
@@ -536,17 +532,30 @@ export default function MarketingHub() {
     const visaBanCount = filteredLeads.filter(l => getLeadIntelligence(l).hasRestrictedCountry).length;
     const noResponseCount = filteredLeads.filter(l => getLeadIntelligence(l).isNoResponse).length;
 
-    // Attributed Revenue & Net Profit from closed jobs
+    // Real Speed-to-Lead SLA average
+    const speedSamples = filteredLeads
+      .map(l => Number(l.speed_to_lead_mins))
+      .filter(n => Number.isFinite(n) && n > 0);
+    const avgFirstContactMins = speedSamples.length > 0
+      ? Number((speedSamples.reduce((a, b) => a + b, 0) / speedSamples.length).toFixed(1))
+      : null;
+
+    // Attributed Revenue & Net Profit
     const leadIds = new Set(filteredLeads.map(l => l.id));
-    const clientIds = new Set(filteredLeads.map(l => l.client_id).filter(Boolean));
+    const convertedJobIds = new Set(filteredLeads.map(l => l.converted_job_id).filter(Boolean));
+    const fallbackClientIds = new Set(filteredLeads.filter(l => !l.converted_job_id && l.client_id).map(l => l.client_id));
 
     const quotesTotalValue = (quotations || [])
       .filter(q => q.lead_id && leadIds.has(q.lead_id))
       .reduce((sum, q) => sum + (Number(q.total_amount) || 0), 0);
 
-    const closedJobs = (jobs || []).filter(j => j.client_id && clientIds.has(j.client_id) && j.status !== 'cancelled');
-    const closedRevenue = closedJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
-    const closedProfit = closedJobs.reduce((sum, j) => sum + (Number(j.work_fee) || 0), 0);
+    const attributedJobs = (jobs || []).filter(j => {
+      if (j.status === 'cancelled') return false;
+      if (convertedJobIds.has(j.id)) return true;
+      return Boolean(j.client_id && fallbackClientIds.has(j.client_id));
+    });
+    const closedRevenue = attributedJobs.reduce((sum, j) => sum + (Number(j.total_fee) || 0), 0);
+    const closedProfit = attributedJobs.reduce((sum, j) => sum + (Number(j.work_fee) || 0), 0);
 
     const conversionRate = totalLeads > 0 ? ((converted / totalLeads) * 100).toFixed(1) : '0.0';
     const qualifiedRate = totalLeads > 0 ? ((qualified / totalLeads) * 100).toFixed(1) : '0.0';
@@ -561,6 +570,8 @@ export default function MarketingHub() {
       qualityCount,
       visaBanCount,
       noResponseCount,
+      avgFirstContactMins,
+      speedSampleCount: speedSamples.length,
       quotesTotalValue,
       closedRevenue,
       closedProfit,
@@ -570,36 +581,44 @@ export default function MarketingHub() {
     };
   }, [filteredLeads, quotations, jobs, getLeadIntelligence]);
 
-  // Campaign Breakdown with Quality % & Profit Attribution
+  // Campaign & Ad Attribution with Real Spend & CPL
   const campaignAttribution = useMemo(() => {
     const groups: Record<string, {
       name: string;
+      campaignId: string | null;
       source: string;
       leadsCount: number;
       qualityCount: number;
       visaBanCount: number;
       quotedCount: number;
       wonCount: number;
+      spend: number;
       revenue: number;
       profit: number;
     }> = {};
 
-    const clientIdsMap = new Map(filteredLeads.filter(l => l.client_id).map(l => [l.client_id, l]));
+    const leadByConvertedJob = new Map<string, any>();
+    const leadByClientFallback = new Map<string, any>();
 
     for (const lead of filteredLeads) {
-      const campaignKey = lead.utm_campaign || lead.lead_sources?.name || 'Direct / Organic';
-      const sourceName = lead.utm_source || lead.lead_sources?.name || 'Website';
+      if (lead.converted_job_id) leadByConvertedJob.set(lead.converted_job_id, lead);
+      else if (lead.client_id && !leadByClientFallback.has(lead.client_id)) leadByClientFallback.set(lead.client_id, lead);
+
+      const campaignKey = lead.utm_campaign || lead.ad_name || lead.lead_sources?.name || 'Direct / Organic';
+      const sourceName = lead.channel_platform || lead.utm_source || lead.lead_sources?.name || 'Website';
       const intel = getLeadIntelligence(lead);
 
       if (!groups[campaignKey]) {
         groups[campaignKey] = {
           name: campaignKey,
+          campaignId: lead.campaign_id || null,
           source: sourceName,
           leadsCount: 0,
           qualityCount: 0,
           visaBanCount: 0,
           quotedCount: 0,
           wonCount: 0,
+          spend: 0,
           revenue: 0,
           profit: 0,
         };
@@ -617,39 +636,66 @@ export default function MarketingHub() {
       }
     }
 
-    // Add Revenue and Service Profit from closed jobs
+    // Merge synced ad_insights_daily spend
+    for (const ins of adInsights) {
+      const key = ins.campaign_name || `Campaign_${ins.campaign_id}`;
+      const matchedEntry = Object.values(groups).find(
+        g => (ins.campaign_id && g.campaignId === ins.campaign_id) || g.name === key
+      );
+      if (matchedEntry) {
+        matchedEntry.spend += Number(ins.spend || 0);
+      } else {
+        groups[key] = {
+          name: key,
+          campaignId: ins.campaign_id,
+          source: ins.platform,
+          leadsCount: 0,
+          qualityCount: 0,
+          visaBanCount: 0,
+          quotedCount: 0,
+          wonCount: 0,
+          spend: Number(ins.spend || 0),
+          revenue: 0,
+          profit: 0,
+        };
+      }
+    }
+
+    // Attribute Revenue and Profit from converted jobs
     if (jobs) {
       for (const job of jobs) {
-        if (job.client_id && clientIdsMap.has(job.client_id) && job.status !== 'cancelled') {
-          const matchedLead = clientIdsMap.get(job.client_id);
-          const campaignKey = matchedLead?.utm_campaign || matchedLead?.lead_sources?.name || 'Direct / Organic';
-          if (groups[campaignKey]) {
-            groups[campaignKey].revenue += (Number(job.total_fee) || 0);
-            groups[campaignKey].profit += (Number(job.work_fee) || 0);
-          }
+        if (job.status === 'cancelled') continue;
+        const matchedLead = leadByConvertedJob.get(job.id) || (job.client_id ? leadByClientFallback.get(job.client_id) : null);
+        if (!matchedLead) continue;
+        const campaignKey = matchedLead.utm_campaign || matchedLead.ad_name || matchedLead.lead_sources?.name || 'Direct / Organic';
+        if (groups[campaignKey]) {
+          groups[campaignKey].revenue += Number(job.total_fee) || 0;
+          groups[campaignKey].profit += Number(job.work_fee) || 0;
         }
       }
     }
 
-    return Object.values(groups).sort((a, b) => b.leadsCount - a.leadsCount);
-  }, [filteredLeads, jobs, getLeadIntelligence]);
+    return Object.values(groups).sort((a, b) => b.leadsCount - a.leadsCount || b.spend - a.spend);
+  }, [filteredLeads, jobs, adInsights, getLeadIntelligence]);
 
-  // Channel Distribution (Google vs Meta vs Website vs WhatsApp)
+  // Channel Distribution (Instagram vs Facebook vs Google vs Website vs WhatsApp)
   const channelDistribution = useMemo(() => {
     const channels: Record<string, number> = {
+      'Instagram': 0,
+      'Facebook / Meta': 0,
       'Google Ads': 0,
-      'Meta Ads (FB/IG)': 0,
       'setup.osbic.net': 0,
       'WhatsApp Direct': 0,
       'Other': 0
     };
 
     for (const lead of filteredLeads) {
-      const raw = (lead.utm_source || lead.lead_sources?.name || '').toLowerCase();
-      if (raw.includes('google') || lead.gclid) channels['Google Ads'] += 1;
-      else if (raw.includes('facebook') || raw.includes('meta') || raw.includes('instagram') || lead.fbclid || lead.leadgen_id) channels['Meta Ads (FB/IG)'] += 1;
-      else if (raw.includes('whatsapp')) channels['WhatsApp Direct'] += 1;
-      else if (raw.includes('setup.osbic') || raw.includes('website')) channels['setup.osbic.net'] += 1;
+      const ch = resolveLeadChannel(lead);
+      if (ch === 'instagram') channels['Instagram'] += 1;
+      else if (ch === 'facebook') channels['Facebook / Meta'] += 1;
+      else if (ch === 'google') channels['Google Ads'] += 1;
+      else if (ch === 'whatsapp') channels['WhatsApp Direct'] += 1;
+      else if (ch === 'website') channels['setup.osbic.net'] += 1;
       else channels['Other'] += 1;
     }
 
@@ -747,8 +793,8 @@ export default function MarketingHub() {
         {/* Time Filters & Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Quick Date Pills */}
-          <div className="flex bg-muted/40 p-1 rounded-2xl border border-border text-xs font-semibold">
-            {(['today', '7days', '30days', 'year', 'all'] as const).map(tf => (
+          <div className="flex flex-wrap bg-muted/40 p-1 rounded-2xl border border-border text-xs font-semibold">
+            {(['today', '7days', '30days', 'year', 'all', 'custom'] as const).map(tf => (
               <button
                 key={tf}
                 onClick={() => setTimeFilter(tf)}
@@ -757,10 +803,37 @@ export default function MarketingHub() {
                   : 'text-muted-foreground hover:text-foreground'
                   }`}
               >
-                {tf === 'today' ? 'Today' : tf === '7days' ? '7 Days' : tf === '30days' ? '30 Days' : tf === 'year' ? 'Year' : 'All'}
+                {tf === 'today' ? 'Today' : tf === '7days' ? '7 Days' : tf === '30days' ? '30 Days' : tf === 'year' ? 'Year' : tf === 'all' ? 'All' : 'Custom'}
               </button>
             ))}
           </div>
+
+          {timeFilter === 'custom' && (
+            <div className="flex items-center gap-1.5 bg-card border border-border rounded-2xl px-2.5 py-1 text-xs">
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={e => setCustomStartDate(e.target.value)}
+                className="bg-transparent text-xs text-foreground outline-none"
+              />
+              <span className="text-muted-foreground">→</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={e => setCustomEndDate(e.target.value)}
+                className="bg-transparent text-xs text-foreground outline-none"
+              />
+            </div>
+          )}
+
+          <button
+            onClick={() => navigate(channelsRoute)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white transition-all text-xs font-bold shadow-sm cursor-pointer"
+          >
+            <Link2 size={13} />
+            <span>Connections & Channel Data</span>
+            <ExternalLink size={11} />
+          </button>
 
           <button
             onClick={() => refetchLeads()}
@@ -1010,44 +1083,66 @@ export default function MarketingHub() {
         </div>
 
         {/* Google Ads Lead Form */}
-        <div className="p-4 rounded-2xl bg-card border border-border/60 shadow-sm flex items-center justify-between">
+        <div
+          onClick={() => navigate(channelsRoute)}
+          className="p-4 rounded-2xl bg-card border border-border/60 hover:border-amber-500/40 shadow-sm flex items-center justify-between cursor-pointer transition-all"
+        >
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold text-xs">
               G
             </div>
             <div>
-              <h4 className="text-xs font-bold text-foreground">Google Ads Webhook</h4>
-              <p className="text-[10px] text-muted-foreground">Form Assets & Search Extensions</p>
+              <h4 className="text-xs font-bold text-foreground">Google Ads & Tracking</h4>
+              <p className="text-[10px] text-muted-foreground">
+                {channelCounts.google} leads · {trackingNumbers.filter(t => t.platform === 'google').length} call/WA numbers
+              </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Ready
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+            channelCounts.google > 0
+              ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+              : 'bg-muted text-muted-foreground border-border'
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${channelCounts.google > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground'}`} />
+            {channelCounts.google > 0 ? 'Receiving' : 'Configured'}
           </span>
         </div>
 
-        {/* Meta Ads Webhook */}
+        {/* Meta & Instagram OAuth Connections */}
         <div
-          onClick={() => setShowMetaWebhookModal(true)}
-          className="p-4 rounded-2xl bg-card border border-border/60 hover:border-indigo-500/50 shadow-sm flex items-center justify-between cursor-pointer transition-all group"
-          title="Click to view Meta Webhook URL and verify connection"
+          onClick={() => navigate(channelsRoute)}
+          className="p-4 rounded-2xl bg-card border border-border/60 hover:border-pink-500/40 shadow-sm flex items-center justify-between cursor-pointer transition-all group"
+          title="Open Channel Connections & Synced Data page"
         >
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center font-bold text-xs group-hover:scale-110 transition-transform">
-              M
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500/15 to-pink-500/15 text-pink-400 flex items-center justify-center font-bold text-xs group-hover:scale-110 transition-transform">
+              <InstagramIcon size={16} />
             </div>
             <div>
               <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                Meta (FB / IG) Lead Ads
+                Meta & Instagram OAuth
                 <ExternalLink size={10} className="text-muted-foreground opacity-60 group-hover:opacity-100" />
               </h4>
-              <p className="text-[10px] text-muted-foreground">App ID: 61596335390056 · Click for Setup</p>
+              <p className="text-[10px] text-muted-foreground">
+                {integrations.filter(i => i.status === 'active').length > 0
+                  ? `${integrations.filter(i => i.status === 'active').length} active page(s) connected`
+                  : 'Click to connect FB Page & Instagram'}
+              </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Live & Ready
-          </span>
+          {(() => {
+            const activeCount = integrations.filter(i => i.status === 'active').length;
+            return (
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                activeCount > 0
+                  ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+                  : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+              }`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${activeCount > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
+                {activeCount > 0 ? `${activeCount} Connected` : 'Connect Now'}
+              </span>
+            );
+          })()}
         </div>
       </div>
 
@@ -1083,6 +1178,15 @@ export default function MarketingHub() {
         </button>
 
         <button
+          onClick={() => navigate(channelsRoute)}
+          className="pb-3 px-3 transition-all flex items-center gap-2 border-b-2 border-transparent text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+        >
+          <Link2 size={14} />
+          <span>Channel Connections ({integrations.filter(i => i.status === 'active').length + trackingNumbers.length})</span>
+          <ExternalLink size={11} className="opacity-70" />
+        </button>
+
+        <button
           onClick={() => setActiveTab('sales_team')}
           className={`pb-3 px-3 transition-all flex items-center gap-2 border-b-2 shrink-0 ${activeTab === 'sales_team'
             ? 'border-primary text-primary'
@@ -1107,7 +1211,7 @@ export default function MarketingHub() {
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Channel breakdown visual pills */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             {Object.entries(channelDistribution).map(([chName, count]) => (
               <div key={chName} className="p-3.5 bg-card/60 border border-border/60 rounded-2xl flex items-center justify-between">
                 <div>
@@ -1125,12 +1229,24 @@ export default function MarketingHub() {
 
           {/* Campaign Performance Table */}
           <div className="bg-card border border-border/70 rounded-2xl shadow-sm overflow-hidden">
-            <div className="p-5 border-b border-border/60 flex items-center justify-between">
+            <div className="p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-foreground">Campaign & Ad Set Attribution</h3>
-                <p className="text-[11px] text-muted-foreground">Tracking end-to-end revenue generated by each marketing campaign</p>
+                <h3 className="text-sm font-bold text-foreground">Campaign & Ad Spend Attribution</h3>
+                <p className="text-[11px] text-muted-foreground">Tracking spend, CPL, lead quality, won jobs, and net profit per campaign</p>
               </div>
-              <span className="text-xs font-bold text-muted-foreground">{campaignAttribution.length} active campaigns</span>
+              <div className="flex items-center gap-2">
+                {integrations.some(i => i.status === 'active') && (
+                  <button
+                    onClick={() => syncMetaNow.mutate(undefined)}
+                    disabled={syncMetaNow.isPending}
+                    className="px-2.5 py-1 rounded-xl bg-muted hover:bg-muted/80 text-[11px] font-bold text-foreground flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw size={11} className={syncMetaNow.isPending ? 'animate-spin' : ''} />
+                    Sync Spend
+                  </button>
+                )}
+                <span className="text-xs font-bold text-muted-foreground">{campaignAttribution.length} active campaigns</span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -1138,13 +1254,15 @@ export default function MarketingHub() {
                 <thead className="bg-muted/30 border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="py-3 px-4">Campaign Name</th>
-                    <th className="py-3 px-4">Source / Medium</th>
-                    <th className="py-3 px-4 text-center">Inbound Leads</th>
-                    <th className="py-3 px-4 text-center">⭐ Quality Leads</th>
-                    <th className="py-3 px-4 text-center">🚫 Visa Ban (Leak)</th>
-                    <th className="py-3 px-4 text-center">Quotes Built</th>
-                    <th className="py-3 px-4 text-center">Jobs Won</th>
-                    <th className="py-3 px-4 text-center">Close Rate</th>
+                    <th className="py-3 px-4">Platform</th>
+                    <th className="py-3 px-4 text-right">Ad Spend</th>
+                    <th className="py-3 px-4 text-center">Leads</th>
+                    <th className="py-3 px-4 text-right">CPL</th>
+                    <th className="py-3 px-4 text-center">⭐ Quality</th>
+                    <th className="py-3 px-4 text-center">🚫 Visa Ban</th>
+                    <th className="py-3 px-4 text-center">Quotes</th>
+                    <th className="py-3 px-4 text-center">Won</th>
+                    <th className="py-3 px-4 text-center">Close %</th>
                     <th className="py-3 px-4 text-right">Revenue (OMR)</th>
                     <th className="py-3 px-4 text-right">Net Profit (OMR)</th>
                   </tr>
@@ -1152,7 +1270,7 @@ export default function MarketingHub() {
                 <tbody className="divide-y divide-border/40 font-medium">
                   {campaignAttribution.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-muted-foreground">
+                      <td colSpan={12} className="py-8 text-center text-muted-foreground">
                         No campaign attribution records found for this timeframe.
                       </td>
                     </tr>
@@ -1160,6 +1278,7 @@ export default function MarketingHub() {
                     campaignAttribution.map((camp, idx) => {
                       const conv = camp.leadsCount > 0 ? ((camp.wonCount / camp.leadsCount) * 100).toFixed(1) : '0.0';
                       const qualityPct = camp.leadsCount > 0 ? Math.round((camp.qualityCount / camp.leadsCount) * 100) : 0;
+                      const cpl = camp.spend > 0 && camp.leadsCount > 0 ? (camp.spend / camp.leadsCount) : 0;
                       return (
                         <tr key={idx} className="hover:bg-muted/20 transition-colors">
                           <td className="py-3.5 px-4">
@@ -1170,8 +1289,14 @@ export default function MarketingHub() {
                               {camp.source}
                             </span>
                           </td>
+                          <td className="py-3.5 px-4 text-right font-mono text-muted-foreground">
+                            {camp.spend > 0 ? `${camp.spend.toFixed(2)}` : '—'}
+                          </td>
                           <td className="py-3.5 px-4 text-center font-bold text-foreground">
                             {camp.leadsCount}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono text-muted-foreground">
+                            {cpl > 0 ? `${cpl.toFixed(2)}` : '—'}
                           </td>
                           {/* Quality Leads */}
                           <td className="py-3.5 px-4 text-center">
@@ -1183,7 +1308,7 @@ export default function MarketingHub() {
                           <td className="py-3.5 px-4 text-center">
                             {camp.visaBanCount > 0 ? (
                               <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center gap-1 mx-auto w-fit" title="Ad targeting leak: Nationality restricted by Oman ROP">
-                                <Ban size={10} /> {camp.visaBanCount} Restricted
+                                <Ban size={10} /> {camp.visaBanCount}
                               </span>
                             ) : (
                               <span className="text-[10px] text-muted-foreground/60">—</span>
@@ -1220,7 +1345,7 @@ export default function MarketingHub() {
       {/* TAB CONTENT 2: LIVE INBOUND STREAM */}
       {activeTab === 'live_feed' && (
         <div className="space-y-5">
-          {/* SOURCE PILL TABS */}
+          {/* SOURCE PILL TABS (Separates Instagram vs Facebook + Google + WA + Website) */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             {/* All */}
             <button
@@ -1237,19 +1362,35 @@ export default function MarketingHub() {
               </span>
             </button>
 
-            {/* Landing Page (setup.osbic.net) */}
+            {/* Instagram */}
             <button
-              onClick={() => setChannelFilter('website')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 border ${channelFilter === 'website'
-                ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20'
-                : 'bg-card border-border/70 text-muted-foreground hover:text-foreground hover:border-blue-500/40'
+              onClick={() => setChannelFilter('instagram')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 border ${channelFilter === 'instagram'
+                ? 'bg-pink-600 text-white border-pink-500 shadow-md shadow-pink-500/20'
+                : 'bg-card border-border/70 text-muted-foreground hover:text-foreground hover:border-pink-500/40'
                 }`}
             >
-              <Globe size={13} className={channelFilter === 'website' ? 'text-white' : 'text-blue-400'} />
-              <span>setup.osbic.net</span>
-              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'website' ? 'bg-white/20 text-white' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+              <InstagramIcon size={13} className={channelFilter === 'instagram' ? 'text-white' : 'text-pink-400'} />
+              <span>Instagram</span>
+              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'instagram' ? 'bg-white/20 text-white' : 'bg-pink-500/10 text-pink-400 border border-pink-500/20'
                 }`}>
-                {channelCounts.website}
+                {channelCounts.instagram}
+              </span>
+            </button>
+
+            {/* Facebook / Meta */}
+            <button
+              onClick={() => setChannelFilter('facebook')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 border ${channelFilter === 'facebook'
+                ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-500/20'
+                : 'bg-card border-border/70 text-muted-foreground hover:text-foreground hover:border-indigo-500/40'
+                }`}
+            >
+              <FacebookIcon size={13} className={channelFilter === 'facebook' ? 'text-white' : 'text-indigo-400'} />
+              <span>Facebook</span>
+              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'facebook' ? 'bg-white/20 text-white' : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
+                }`}>
+                {channelCounts.facebook}
               </span>
             </button>
 
@@ -1269,22 +1410,6 @@ export default function MarketingHub() {
               </span>
             </button>
 
-            {/* Meta Ads */}
-            <button
-              onClick={() => setChannelFilter('meta')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 border ${channelFilter === 'meta'
-                ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-500/20'
-                : 'bg-card border-border/70 text-muted-foreground hover:text-foreground hover:border-indigo-500/40'
-                }`}
-            >
-              <span className="font-bold text-[11px] text-indigo-400">M</span>
-              <span>Meta Ads (FB/IG)</span>
-              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'meta' ? 'bg-white/20 text-white' : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
-                }`}>
-                {channelCounts.meta}
-              </span>
-            </button>
-
             {/* WhatsApp Direct */}
             <button
               onClick={() => setChannelFilter('whatsapp')}
@@ -1294,10 +1419,26 @@ export default function MarketingHub() {
                 }`}
             >
               <MessageCircle size={13} className={channelFilter === 'whatsapp' ? 'text-white' : 'text-emerald-400'} />
-              <span>WhatsApp Direct</span>
+              <span>WhatsApp</span>
               <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'whatsapp' ? 'bg-white/20 text-white' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                 }`}>
                 {channelCounts.whatsapp}
+              </span>
+            </button>
+
+            {/* Landing Page (setup.osbic.net) */}
+            <button
+              onClick={() => setChannelFilter('website')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 border ${channelFilter === 'website'
+                ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20'
+                : 'bg-card border-border/70 text-muted-foreground hover:text-foreground hover:border-blue-500/40'
+                }`}
+            >
+              <Globe size={13} className={channelFilter === 'website' ? 'text-white' : 'text-blue-400'} />
+              <span>setup.osbic.net</span>
+              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${channelFilter === 'website' ? 'bg-white/20 text-white' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                }`}>
+                {channelCounts.website}
               </span>
             </button>
 
@@ -1445,8 +1586,9 @@ export default function MarketingHub() {
               <h4 className="text-sm font-bold text-foreground">No Inbound Leads in this Channel</h4>
               <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                 {channelFilter === 'website' && 'No website form submissions received in this date range.'}
-                {channelFilter === 'google' && 'No Google Ads inbound submissions detected yet. Form webhook is active and ready.'}
-                {channelFilter === 'meta' && 'No Meta (FB/IG) Lead Ads submitted yet. Graph API webhook is active and listening.'}
+                {channelFilter === 'google' && 'No Google Ads inbound submissions detected yet.'}
+                {channelFilter === 'instagram' && 'No Instagram Ads or DM leads detected yet.'}
+                {channelFilter === 'facebook' && 'No Facebook Lead Ads submitted yet.'}
                 {channelFilter === 'whatsapp' && 'No direct WhatsApp tracking leads in this timeframe.'}
                 {channelFilter === 'referral' && 'No referral or walk-in records found.'}
                 {channelFilter === 'all' && 'No leads match your current search and date filters.'}
@@ -1461,12 +1603,14 @@ export default function MarketingHub() {
                 const msgText = `Hello ${lead.contact_name || ''}, thank you for contacting OSBIC regarding your Company Registration in Oman. My name is ${staffName}, your assigned business setup advisor. How may I assist you today?`;
                 const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}` : null;
 
-                const rawSrc = (lead.utm_source || lead.lead_sources?.name || '').toLowerCase();
-                const isWebsite = rawSrc.includes('setup.osbic') || rawSrc.includes('website') || Boolean(lead.landing_page_url);
-                const isGoogle = rawSrc.includes('google') || Boolean(lead.gclid);
-                const isMeta = rawSrc.includes('meta') || rawSrc.includes('facebook') || rawSrc.includes('instagram') || Boolean(lead.fbclid || lead.leadgen_id);
+                const leadChannel = resolveLeadChannel(lead);
+                const isWebsite = leadChannel === 'website';
+                const isGoogle = leadChannel === 'google';
+                const isInstagram = leadChannel === 'instagram';
+                const isFacebook = leadChannel === 'facebook';
+                const isWhatsapp = leadChannel === 'whatsapp';
                 const intel = getLeadIntelligence(lead);
-                const matchedJob = jobs?.find(j => j.client_id && j.client_id === lead.client_id && j.status !== 'cancelled');
+                const matchedJob = jobs?.find(j => (lead.converted_job_id ? j.id === lead.converted_job_id : (j.client_id && j.client_id === lead.client_id)) && j.status !== 'cancelled');
 
                 return (
                   <div
@@ -1545,15 +1689,32 @@ export default function MarketingHub() {
                       <div className="pt-2 border-t border-border/40 flex flex-wrap gap-1.5">
                         <span className={`px-2 py-0.5 rounded-md text-[9px] font-bold border ${
                           isGoogle ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
-                          isMeta ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' :
+                          isInstagram ? 'bg-pink-500/10 text-pink-400 border-pink-500/20' :
+                          isFacebook ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' :
+                          isWhatsapp ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
                           isWebsite ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
                           'bg-primary/10 text-primary border-primary/20'
                         }`}>
-                          {lead.utm_source || lead.lead_sources?.name || 'Website'}
+                          {isInstagram ? 'Instagram' : isFacebook ? 'Facebook' : (lead.utm_source || lead.lead_sources?.name || 'Website')}
                         </span>
+                        {lead.source_account && (
+                          <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-muted text-foreground truncate max-w-[140px]">
+                            {lead.source_account}
+                          </span>
+                        )}
                         {lead.utm_campaign && (
                           <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-muted text-muted-foreground truncate max-w-[150px]">
                             🎯 {lead.utm_campaign}
+                          </span>
+                        )}
+                        {lead.ad_name && (
+                          <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-pink-500/10 text-pink-300 border border-pink-500/20 truncate max-w-[150px]">
+                            🎬 {lead.ad_name}
+                          </span>
+                        )}
+                        {lead.receiving_phone_number && (
+                          <span className="px-2 py-0.5 rounded-md text-[9px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            ☎ {lead.receiving_phone_number}
                           </span>
                         )}
                         {lead.gclid && (
@@ -1718,12 +1879,14 @@ export default function MarketingHub() {
                       const msgText = `Hello ${lead.contact_name || ''}, thank you for contacting OSBIC regarding your Company Registration in Oman. My name is ${staffName}, your assigned business setup advisor. How may I assist you today?`;
                       const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msgText)}` : null;
 
-                      const rawSrc = (lead.utm_source || lead.lead_sources?.name || '').toLowerCase();
-                      const isWebsite = rawSrc.includes('setup.osbic') || rawSrc.includes('website') || Boolean(lead.landing_page_url);
-                      const isGoogle = rawSrc.includes('google') || Boolean(lead.gclid);
-                      const isMeta = rawSrc.includes('meta') || rawSrc.includes('facebook') || rawSrc.includes('instagram') || Boolean(lead.fbclid || lead.leadgen_id);
+                      const leadChannel = resolveLeadChannel(lead);
+                      const isWebsite = leadChannel === 'website';
+                      const isGoogle = leadChannel === 'google';
+                      const isInstagram = leadChannel === 'instagram';
+                      const isFacebook = leadChannel === 'facebook';
+                      const isWhatsapp = leadChannel === 'whatsapp';
                       const intel = getLeadIntelligence(lead);
-                      const matchedJob = jobs?.find(j => j.client_id && j.client_id === lead.client_id && j.status !== 'cancelled');
+                      const matchedJob = jobs?.find(j => (lead.converted_job_id ? j.id === lead.converted_job_id : (j.client_id && j.client_id === lead.client_id)) && j.status !== 'cancelled');
 
                       return (
                         <tr key={lead.id} className={`hover:bg-muted/20 transition-colors ${intel.hasRestrictedCountry ? 'bg-red-500/5' : ''}`}>
@@ -1816,15 +1979,22 @@ export default function MarketingHub() {
                           <td className="py-3 px-4">
                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
                               isGoogle ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
-                              isMeta ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' :
+                              isInstagram ? 'bg-pink-500/10 text-pink-400 border-pink-500/20' :
+                              isFacebook ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' :
+                              isWhatsapp ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
                               isWebsite ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
                               'bg-primary/10 text-primary border-primary/20'
                             }`}>
-                              {lead.utm_source || lead.lead_sources?.name || 'Website'}
+                              {isInstagram ? 'Instagram' : isFacebook ? 'Facebook' : (lead.utm_source || lead.lead_sources?.name || 'Website')}
                             </span>
                             {lead.utm_campaign && (
                               <div className="text-[10px] text-muted-foreground font-semibold mt-0.5 truncate max-w-[130px]">
                                 🎯 {lead.utm_campaign}
+                              </div>
+                            )}
+                            {lead.receiving_phone_number && (
+                              <div className="text-[9.5px] font-mono text-emerald-400 mt-0.5">
+                                ☎ {lead.receiving_phone_number}
                               </div>
                             )}
                           </td>
@@ -2047,14 +2217,26 @@ export default function MarketingHub() {
               <ShieldCheck size={16} className="text-primary" /> Speed-to-Lead Response Policy
             </h3>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Leads contacted within <strong>5–10 minutes</strong> of submitting on <code className="bg-muted px-1.5 py-0.5 rounded text-foreground">setup.osbic.net</code> have a 391% higher close rate than leads contacted after 1 hour.
+              Leads contacted within <strong>5–10 minutes</strong> of submitting on <code className="bg-muted px-1.5 py-0.5 rounded text-foreground">setup.osbic.net</code> or Meta/Google Lead Ads convert significantly higher than delayed callbacks.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-border/40">
               <div className="p-4 rounded-xl bg-muted/20 border border-border/40">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Average First Contact Time</span>
-                <span className="text-2xl font-bold font-syne text-foreground">8.2 mins</span>
-                <p className="text-[10px] text-emerald-500 font-bold mt-1">Within SLA Target (&lt; 15 mins)</p>
+                <span className="text-2xl font-bold font-syne text-foreground">
+                  {stats.avgFirstContactMins !== null ? `${stats.avgFirstContactMins} mins` : 'No logs yet'}
+                </span>
+                <p className={`text-[10px] font-bold mt-1 ${
+                  stats.avgFirstContactMins === null
+                    ? 'text-muted-foreground'
+                    : stats.avgFirstContactMins <= 15
+                    ? 'text-emerald-500'
+                    : 'text-amber-400'
+                }`}>
+                  {stats.avgFirstContactMins === null
+                    ? 'Measured automatically when call status is updated'
+                    : `${stats.avgFirstContactMins <= 15 ? 'Within SLA Target (< 15 mins)' : 'Above SLA Target (> 15 mins)'} · ${stats.speedSampleCount} sample(s)`}
+                </p>
               </div>
 
               <div className="p-4 rounded-xl bg-muted/20 border border-border/40">
@@ -2066,127 +2248,22 @@ export default function MarketingHub() {
               </div>
 
               <div className="p-4 rounded-xl bg-muted/20 border border-border/40">
-                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Consultant Assignment</span>
-                <span className="text-2xl font-bold font-syne text-foreground">Round-Robin</span>
-                <p className="text-[10px] text-muted-foreground mt-1">Active distribution enabled</p>
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">Auto-Assignment Mode</span>
+                <span className="text-2xl font-bold font-syne text-foreground">
+                  {integrations.some(i => i.status === 'active' && i.auto_assign_strategy === 'round_robin')
+                    ? 'Round-Robin'
+                    : integrations.some(i => i.status === 'active' && i.auto_assign_strategy === 'specific_rep')
+                    ? 'Dedicated Rep'
+                    : 'Manual Queue'}
+                </span>
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  Configure per channel in <button onClick={() => navigate(channelsRoute)} className="text-primary underline cursor-pointer">Channel Connections</button>
+                </p>
               </div>
             </div>
           </div>
         </div>
       )}
-
-      {/* META ADS WEBHOOK CONFIG MODAL */}
-      <AnimatePresence>
-        {showMetaWebhookModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm" onClick={() => setShowMetaWebhookModal(false)}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-card border border-border rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-5"
-            >
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center font-bold text-sm">
-                    M
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-foreground">Meta (FB / IG) Lead Ads Webhook</h3>
-                    <p className="text-[10px] text-muted-foreground">App ID: 61596335390056 · Permanent Token Configured</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowMetaWebhookModal(false)}
-                  className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              {/* Status banner */}
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs text-emerald-400 font-semibold">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Webhook Listener is Live & Ready
-                </span>
-                <button
-                  onClick={handleTestMetaWebhook}
-                  disabled={isTestingWebhook}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-bold flex items-center gap-1 transition-all disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw size={10} className={isTestingWebhook ? 'animate-spin' : ''} />
-                  {isTestingWebhook ? 'Checking...' : 'Test Handshake'}
-                </button>
-              </div>
-
-              {/* Credentials to paste in Meta Developer Portal */}
-              <div className="space-y-3">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                    1. Callback URL (Paste in Meta Developer Portal)
-                  </label>
-                  <div className="flex items-center gap-2 bg-muted/40 border border-border rounded-xl p-2.5">
-                    <input
-                      readOnly
-                      value="https://wyzwpmwspvksgkmesaah.supabase.co/functions/v1/meta-lead-webhook"
-                      className="bg-transparent text-xs text-foreground font-mono w-full outline-none select-all"
-                    />
-                    <button
-                      onClick={() => handleCopy("https://wyzwpmwspvksgkmesaah.supabase.co/functions/v1/meta-lead-webhook", "meta_webhook_url")}
-                      className="p-1.5 rounded-lg bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
-                      title="Copy URL"
-                    >
-                      {copiedField === "meta_webhook_url" ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                    2. Verify Token (Paste in Meta Developer Portal)
-                  </label>
-                  <div className="flex items-center gap-2 bg-muted/40 border border-border rounded-xl p-2.5">
-                    <input
-                      readOnly
-                      value="osbic_meta_verify_secret_2026"
-                      className="bg-transparent text-xs text-foreground font-mono w-full outline-none select-all"
-                    />
-                    <button
-                      onClick={() => handleCopy("osbic_meta_verify_secret_2026", "meta_verify_token")}
-                      className="p-1.5 rounded-lg bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
-                      title="Copy Token"
-                    >
-                      {copiedField === "meta_verify_token" ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Step instructions */}
-              <div className="p-3 rounded-xl bg-muted/20 border border-border/40 text-[11px] space-y-1.5 text-muted-foreground">
-                <p className="font-bold text-foreground">Steps in Meta for Developers:</p>
-                <ol className="list-decimal list-inside space-y-1">
-                  <li>In your Meta App (<strong>61596335390056</strong>), open <strong>Webhooks</strong>.</li>
-                  <li>Select <strong>Page</strong> object ➔ Click <strong>Subscribe to this object</strong>.</li>
-                  <li>Paste the <strong>Callback URL</strong> and <strong>Verify Token</strong> above ➔ Click <strong>Verify & Save</strong>.</li>
-                  <li>In the fields list, find <strong>leadgen</strong> and click <strong>Subscribe</strong>.</li>
-                  <li>Test with <a href="https://developers.facebook.com/tools/lead-ads-testing" target="_blank" rel="noreferrer" className="text-primary underline">Meta Lead Ads Testing Tool</a> to see leads stream here in real time!</li>
-                </ol>
-              </div>
-
-              <div className="flex justify-end pt-2">
-                <button
-                  onClick={() => setShowMetaWebhookModal(false)}
-                  className="px-4 py-2 bg-primary text-primary-foreground font-bold text-xs rounded-xl hover:bg-primary/90 transition-all cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
 
       {/* LEAD DISQUALIFICATION & REASON PICKER MODAL */}
       <AnimatePresence>

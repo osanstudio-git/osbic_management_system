@@ -23,6 +23,7 @@ import toast from 'react-hot-toast';
 import CreateClientSlideOver from '../shared/clients/CreateClientSlideOver';
 import { supabase } from '../../lib/supabase';
 import QuotationAcceptWizard from './QuotationAcceptWizard';
+import { useMarketingIntegrations } from '../../hooks/employee/useMarketingIntegrations';
 
 interface Props {
   isOpen: boolean;
@@ -94,6 +95,8 @@ export default function LeadDetailSlideOver({ isOpen, onClose, lead }: Props) {
   const [customPrice, setCustomPrice] = useState<string>('');
 
   const [isConvertOpen, setIsConvertOpen] = useState(false);
+  const [igReplyText, setIgReplyText] = useState('');
+  const { sendIgReply } = useMarketingIntegrations();
 
   const handleClientCreated = async (client: any) => {
     try {
@@ -816,6 +819,34 @@ export default function LeadDetailSlideOver({ isOpen, onClose, lead }: Props) {
                         <p className="text-xs text-foreground bg-muted/20 p-2.5 rounded-xl border border-border/40 whitespace-pre-wrap">
                           {lead.notes}
                         </p>
+                      </div>
+                    )}
+
+                    {String((lead as any).external_thread_id || '').startsWith('ig:') && (
+                      <div className="pt-2 border-t border-border/40 space-y-2">
+                        <span className="text-[10px] text-pink-400 font-bold uppercase block">
+                          Reply Directly on Instagram DM (Free)
+                        </span>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={igReplyText}
+                            onChange={(e) => setIgReplyText(e.target.value)}
+                            placeholder="Write reply to customer on Instagram..."
+                            className="flex-1 bg-card border border-border rounded-xl px-3 py-1.5 text-xs text-foreground outline-none focus:border-pink-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={!igReplyText.trim() || sendIgReply.isPending}
+                            onClick={async () => {
+                              await sendIgReply.mutateAsync({ leadId: lead.id, message: igReplyText.trim() });
+                              setIgReplyText('');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                          >
+                            {sendIgReply.isPending ? 'Sending...' : 'Send DM'}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

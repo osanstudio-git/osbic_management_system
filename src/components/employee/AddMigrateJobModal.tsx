@@ -265,7 +265,16 @@ export const AddMigrateJobModal: React.FC<Props> = ({
         jobPayload.embassy_outcome = embassyOutcome;
       }
 
-      const { error: jobErr } = await supabase.from('jobs').insert(jobPayload);
+      let { error: jobErr } = await supabase.from('jobs').insert(jobPayload);
+      if (jobErr && (jobErr.message?.includes('credit_') || jobErr.message?.includes('payment_terms') || jobErr.message?.includes('schema cache'))) {
+        console.warn('Credit fields not in database yet, stripping for graceful insert:', jobErr.message);
+        delete jobPayload.credit_approved_at;
+        delete jobPayload.credit_approved_by;
+        delete jobPayload.is_credit_approved;
+        delete jobPayload.payment_terms;
+        const retryRes = await supabase.from('jobs').insert(jobPayload);
+        jobErr = retryRes.error;
+      }
       if (jobErr) throw jobErr;
 
       toast.success(

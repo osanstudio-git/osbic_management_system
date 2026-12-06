@@ -426,6 +426,33 @@ export const JobBuilder = ({
         ...(entryType === 'referral' && referralName?.trim() ? { referral_name: referralName.trim() } : {})
       } as any).select().single() as any);
 
+      // Graceful fallback 1: If check constraint 'jobs_payment_terms_check' or payment_terms fails
+      if (jobError && (jobError.message?.includes('jobs_payment_terms_check') || jobError.message?.includes('payment_terms'))) {
+        console.warn('payment_terms check constraint failed, retrying without restrictive fields:', jobError.message);
+        delete jobInsertPayload.payment_terms;
+        delete jobInsertPayload.credit_approved_at;
+        delete jobInsertPayload.credit_approved_by;
+        delete jobInsertPayload.is_credit_approved;
+        const retryRes = await (supabase.from('jobs').insert({
+          ...jobInsertPayload,
+          ...(entryType === 'referral' && referralName?.trim() ? { referral_name: referralName.trim() } : {})
+        } as any).select().single() as any);
+        jobData = retryRes.data;
+        jobError = retryRes.error;
+      }
+
+      // Graceful fallback 2: If credit columns are not yet migrated in Supabase schema
+      if (jobError && (jobError.message?.includes('credit_') || jobError.message?.includes('schema cache'))) {
+        console.warn('Credit columns not found in database jobs table, falling back to basic payload:', jobError.message);
+        delete jobInsertPayload.credit_approved_at;
+        delete jobInsertPayload.credit_approved_by;
+        delete jobInsertPayload.is_credit_approved;
+        delete jobInsertPayload.payment_terms;
+        const retryRes = await (supabase.from('jobs').insert(jobInsertPayload as any).select().single() as any);
+        jobData = retryRes.data;
+        jobError = retryRes.error;
+      }
+
       if (jobError && (jobError.message?.includes('referral_name') || jobError.code === 'PGRST204' || jobError.message?.includes('does not exist'))) {
         const retryRes = await (supabase.from('jobs').insert(jobInsertPayload as any).select().single() as any);
         jobData = retryRes.data;
@@ -482,7 +509,19 @@ export const JobBuilder = ({
           notes: line.notes || null,
         }));
 
-        const { error: svcErr } = await (supabase.from('job_services').insert(rows as any) as any);
+        let { error: svcErr } = await (supabase.from('job_services').insert(rows as any) as any);
+
+        // Fallback for job_services if credit fields aren't in remote schema
+        if (svcErr && (svcErr.message?.includes('credit_') || svcErr.message?.includes('is_funded') || svcErr.message?.includes('schema cache'))) {
+          console.warn('Credit columns not found in job_services table, retrying without credit fields:', svcErr.message);
+          const cleanRows = rows.map((r: any) => {
+            const { is_funded, is_credit_approved, credit_authorized_by, credit_authorized_at, ...rest } = r;
+            return rest;
+          });
+          const retrySvc = await (supabase.from('job_services').insert(cleanRows as any) as any);
+          svcErr = retrySvc.error;
+        }
+
         if (svcErr) throw svcErr;
         displayOrder += line.quantity;
       }

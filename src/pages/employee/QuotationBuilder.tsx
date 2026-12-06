@@ -5,7 +5,7 @@ import {
   CheckCircle2, CreditCard, CheckSquare, Square, Calendar,
   Camera, Layers, Settings2, Sliders, UserCheck, User,
   Building2, Building, Check, Loader2, RotateCcw, WifiOff, CloudCheck, AlertCircle,
-  GripVertical, Landmark, DollarSign, ChevronDown, ChevronUp, ShieldAlert, Sparkles, TrendingUp
+  GripVertical, Landmark, DollarSign, ChevronDown, ChevronUp, ShieldAlert, Sparkles, TrendingUp, Search, X
 } from 'lucide-react';
 import {
   DndContext,
@@ -320,18 +320,32 @@ const QuotationBuilder = () => {
   const { data: initialData, isLoading: isLoadingQuotation } = useInvoice(id);
   const { mutateAsync: saveQuotation, isPending: isSaving } = useSaveInvoice();
 
-  // Scope clients and jobs: regular employees only see their assigned clients & jobs
+  // Load all active clients and leads so any employee can quote multi-company / existing clients
   const adminClientsQuery = useAdminClients();
-  const employeeClientsQuery = useEmployeeClients(profile?.id);
-  const clients = profile?.is_manager ? adminClientsQuery.data : employeeClientsQuery.data;
+  useEmployeeClients(profile?.id);
+  const clients = adminClientsQuery.data;
 
   const adminJobsQuery = useAdminJobs();
   const employeeJobsQuery = useEmployeeJobs(profile?.id || '');
   const jobs = profile?.is_manager ? adminJobsQuery.data : employeeJobsQuery.data;
 
-  const { useLeadsList } = useLeads(profile?.id);
+  useLeads(profile?.id);
   const { useAllLeadsList } = useAdminLeads();
-  const leads = profile?.is_manager ? useAllLeadsList().data : useLeadsList().data;
+  const leads = useAllLeadsList().data;
+
+  const [recipientSearch, setRecipientSearch] = useState('');
+  const [isRecipientOpen, setIsRecipientOpen] = useState(false);
+  const recipientPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (recipientPickerRef.current && !recipientPickerRef.current.contains(e.target as Node)) {
+        setIsRecipientOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, []);
 
   const { data: allServices } = useAdminServices();
   const { data: employees } = useAdminEmployees();
@@ -1517,79 +1531,244 @@ const QuotationBuilder = () => {
             <div className="bg-card border border-border p-6 rounded-2xl shadow-xl space-y-6">
 
               <div className="grid grid-cols-2 gap-4 border-b border-border pb-6">
-                <div className="space-y-2 col-span-2">
-                  <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block">Select Recipient *</label>
-                  <select
-                    value={formData.client_id ? `client:${formData.client_id}` : (formData.lead_id ? `lead:${formData.lead_id}` : '')}
-                    onChange={e => {
-                      const val = e.target.value;
-                      if (val.startsWith('client:')) {
-                        const clientId = val.replace('client:', '');
-                        const selectedClient = clients?.find(c => c.id === clientId);
-                        setFormData({
-                          ...formData,
-                          client_id: clientId,
-                          lead_id: null,
-                          job_id: '',
-                          client: selectedClient,
-                          lead: null,
-                          metadata: {
-                            ...formData.metadata,
-                            recipient_name: selectedClient?.full_name || '',
-                            company_name: selectedClient?.company_name || '',
-                            recipient_phone: selectedClient?.phone || '',
-                            recipient_display_mode: selectedClient?.company_name ? 'both' : 'contact'
-                          }
-                        });
-                      } else if (val.startsWith('lead:')) {
-                        const leadId = val.replace('lead:', '');
-                        const selectedLead = leads?.find(l => l.id === leadId);
-                        setFormData({
-                          ...formData,
-                          lead_id: leadId,
-                          client_id: null,
-                          job_id: '',
-                          lead: selectedLead,
-                          client: null,
-                          metadata: {
-                            ...formData.metadata,
-                            recipient_name: selectedLead?.contact_name || '',
-                            company_name: selectedLead?.company_name || '',
-                            recipient_phone: selectedLead?.contact_phone || '',
-                            recipient_display_mode: selectedLead?.company_name ? 'both' : 'contact'
-                          }
-                        });
-                      } else {
-                        setFormData({
-                          ...formData,
-                          client_id: null,
-                          lead_id: null,
-                          job_id: '',
-                          client: null,
-                          lead: null
-                        });
-                      }
-                    }}
-                    className="w-full bg-muted/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:border-primary outline-none transition-all"
-                  >
-                    <option value="">-- Choose Client or Lead --</option>
-                    <optgroup label="Active Clients">
-                      {formData.client && !activeClients.some(c => c.id === formData.client.id) && (
-                        <option value={`client:${formData.client.id}`}>{formData.client.full_name} ({formData.client.company_name || 'Individual'})</option>
+                <div ref={recipientPickerRef} className="space-y-2 col-span-2 relative">
+                  <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block">
+                    Select Recipient * <span className="normal-case font-normal text-muted-foreground/80">(Search all clients & leads by name, phone, company, or code)</span>
+                  </label>
+
+                  {/* Selected Recipient Pill OR Search Input */}
+                  {(formData.client_id || formData.lead_id) && !isRecipientOpen ? (
+                    <div className="w-full bg-muted/30 border border-border rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-foreground truncate flex items-center gap-2">
+                          <span>
+                            {formData.client?.full_name || formData.lead?.contact_name || formData.metadata?.recipient_name || 'Selected Recipient'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/15 text-primary">
+                            {formData.client_id ? 'Client' : (formData.lead?.lead_code || 'Lead')}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground font-mono truncate">
+                          {formData.client?.phone || formData.lead?.contact_phone || formData.metadata?.recipient_phone || 'No phone'}
+                          {(formData.client?.company_name || formData.lead?.company_name)
+                            ? ` · ${formData.client?.company_name || formData.lead?.company_name}`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecipientSearch('');
+                            setIsRecipientOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-card border border-border text-xs font-semibold text-foreground hover:border-primary/40 cursor-pointer"
+                        >
+                          Change
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData({
+                              ...formData,
+                              client_id: null,
+                              lead_id: null,
+                              job_id: '',
+                              client: null,
+                              lead: null,
+                            });
+                            setRecipientSearch('');
+                          }}
+                          className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          title="Clear recipient"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                      <input
+                        type="text"
+                        value={recipientSearch}
+                        onFocus={() => setIsRecipientOpen(true)}
+                        onChange={(e) => {
+                          setRecipientSearch(e.target.value);
+                          setIsRecipientOpen(true);
+                        }}
+                        placeholder="Search by Name, Phone (e.g. 95598055), Company, or Lead Code (LD-...)..."
+                        className="w-full bg-muted/30 border border-border rounded-xl pl-10 pr-9 py-3 text-sm text-foreground focus:border-primary outline-none transition-all"
+                      />
+                      {recipientSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setRecipientSearch('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
                       )}
-                      {activeClients.map(c => (
-                        <option key={c.id} value={`client:${c.id}`}>{c.full_name} ({c.company_name || 'Individual'})</option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Active Leads">
-                      {formData.lead && !leads?.some(l => l.id === formData.lead.id) && (
-                        <option value={`lead:${formData.lead.id}`}>{formData.lead.contact_name} ({formData.lead.company_name || 'Individual Lead'})</option>
-                      )}
-                      {leads?.map(l => (
-                        <option key={l.id} value={`lead:${l.id}`}>{l.contact_name} ({l.company_name || 'Individual Lead'})</option>
-                      ))}
-                    </optgroup>
-                  </select>
+                    </div>
+                  )}
+
+                  {/* Search Results Dropdown */}
+                  {isRecipientOpen && (() => {
+                    const q = recipientSearch.trim().toLowerCase();
+                    const qDigits = q.replace(/\D/g, '');
+                    const matchClient = (c: any) => {
+                      if (!q) return true;
+                      const phoneDigits = String(c.phone || '').replace(/\D/g, '');
+                      return (
+                        (c.full_name || '').toLowerCase().includes(q) ||
+                        (c.company_name || '').toLowerCase().includes(q) ||
+                        (c.client_code || '').toLowerCase().includes(q) ||
+                        (c.phone || '').toLowerCase().includes(q) ||
+                        (qDigits.length >= 3 && phoneDigits.includes(qDigits))
+                      );
+                    };
+                    const matchLead = (l: any) => {
+                      if (!q) return true;
+                      const phoneDigits = `${l.contact_phone || ''} ${l.contact_whatsapp || ''}`.replace(/\D/g, '');
+                      return (
+                        (l.contact_name || '').toLowerCase().includes(q) ||
+                        (l.company_name || '').toLowerCase().includes(q) ||
+                        (l.lead_code || '').toLowerCase().includes(q) ||
+                        (l.contact_phone || '').toLowerCase().includes(q) ||
+                        (l.contact_whatsapp || '').toLowerCase().includes(q) ||
+                        (qDigits.length >= 3 && phoneDigits.includes(qDigits))
+                      );
+                    };
+                    const filteredClients = activeClients.filter(matchClient).slice(0, 25);
+                    const filteredLeads = (leads || []).filter(matchLead).slice(0, 35);
+
+                    return (
+                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-card border border-border rounded-2xl shadow-2xl z-50 max-h-80 overflow-y-auto p-2 space-y-2">
+                        {filteredClients.length === 0 && filteredLeads.length === 0 ? (
+                          <div className="py-6 px-4 text-center text-xs text-muted-foreground">
+                            No matching clients or leads found for "{recipientSearch}".
+                          </div>
+                        ) : (
+                          <>
+                            {filteredClients.length > 0 && (
+                              <div>
+                                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                  Active Clients ({filteredClients.length})
+                                </div>
+                                <div className="space-y-1">
+                                  {filteredClients.map((c) => (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setFormData({
+                                          ...formData,
+                                          client_id: c.id,
+                                          lead_id: null,
+                                          job_id: '',
+                                          client: c,
+                                          lead: null,
+                                          metadata: {
+                                            ...formData.metadata,
+                                            recipient_name: c.full_name || '',
+                                            company_name: c.company_name || '',
+                                            recipient_phone: c.phone || '',
+                                            recipient_display_mode: c.company_name ? 'both' : 'contact',
+                                          },
+                                        });
+                                        setIsRecipientOpen(false);
+                                        setRecipientSearch('');
+                                      }}
+                                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-muted/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-bold text-foreground truncate">
+                                          {c.full_name} {c.company_name ? `· ${c.company_name}` : ''}
+                                        </div>
+                                        <div className="text-[10.5px] font-mono text-muted-foreground">
+                                          {c.phone || 'No phone'} {c.client_code ? `· ${c.client_code}` : ''}
+                                        </div>
+                                      </div>
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 shrink-0">
+                                        Client
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {filteredLeads.length > 0 && (
+                              <div>
+                                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                  All Leads ({filteredLeads.length})
+                                </div>
+                                <div className="space-y-1">
+                                  {filteredLeads.map((l: any) => {
+                                    const handlerName = l.assigned_to_profile?.full_name;
+                                    const isOwn = l.assigned_to === profile?.id;
+                                    return (
+                                      <button
+                                        key={l.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setFormData({
+                                            ...formData,
+                                            lead_id: l.id,
+                                            client_id: null,
+                                            job_id: '',
+                                            lead: l,
+                                            client: null,
+                                            metadata: {
+                                              ...formData.metadata,
+                                              recipient_name: l.contact_name || '',
+                                              company_name: l.company_name || '',
+                                              recipient_phone: l.contact_phone || '',
+                                              recipient_display_mode: l.company_name ? 'both' : 'contact',
+                                            },
+                                          });
+                                          setIsRecipientOpen(false);
+                                          setRecipientSearch('');
+                                        }}
+                                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-muted/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-bold text-foreground truncate">
+                                            {l.contact_name} {l.company_name ? `· ${l.company_name}` : ''}
+                                          </div>
+                                          <div className="text-[10.5px] font-mono text-muted-foreground">
+                                            {l.contact_phone || 'No phone'}
+                                            {l.lead_code ? ` · ${l.lead_code}` : ''}
+                                            {l.status ? ` · ${l.status.toUpperCase()}` : ''}
+                                          </div>
+                                        </div>
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                            isOwn
+                                              ? 'bg-primary/15 text-primary'
+                                              : 'bg-blue-500/15 text-blue-300'
+                                          }`}
+                                        >
+                                          {isOwn ? 'Your Lead' : handlerName ? `Handled by ${handlerName}` : 'Unassigned'}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Helpful notice when quoting a lead owned by another consultant (e.g. for a 2nd company/service) */}
+                  {formData.lead_id && formData.lead?.assigned_to && formData.lead.assigned_to !== profile?.id && (
+                    <div className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/25 text-[11px] text-blue-200">
+                      This lead is handled by <strong>{formData.lead?.assigned_to_profile?.full_name || 'another consultant'}</strong>. Your quote will be saved under your name — you can customize the <strong>Company Name</strong> below for this service without changing the original lead.
+                    </div>
+                  )}
                 </div>
 
                 {formData.client_id && (

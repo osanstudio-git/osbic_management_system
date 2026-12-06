@@ -475,6 +475,19 @@ export interface Database {
         landing_page_url: string | null
         form_id: string | null
         ip_country: string | null
+        integration_id: string | null
+        channel_platform: string | null
+        source_account: string | null
+        campaign_id: string | null
+        adset_id: string | null
+        adset_name: string | null
+        ad_id: string | null
+        ad_name: string | null
+        receiving_phone_number: string | null
+        external_thread_id: string | null
+        ctwa_clid: string | null
+        sla_escalated_at: string | null
+        meta_capi_sent_at: string | null
         service_required: string | null
         call_status: string | null
         first_call_notes: string | null
@@ -1023,11 +1036,92 @@ export interface Database {
         created_at: string
         updated_at: string
       }, 'id' | 'created_at' | 'updated_at', 'entry_date' | 'entry_mode' | 'payment_mode' | 'ministry_fee' | 'net_profit' | 'deals_count' | 'status'>
+
+      marketing_integrations: TableDef<{
+        id: string
+        branch_id: string | null
+        provider: 'meta' | 'instagram' | 'whatsapp' | 'google_ads'
+        external_account_id: string
+        account_name: string
+        instagram_account_id: string | null
+        instagram_username: string | null
+        instagram_avatar_url: string | null
+        ad_account_id: string | null
+        ad_account_name: string | null
+        meta_pixel_id: string | null
+        currency: string | null
+        phone_number_id: string | null
+        display_phone_number: string | null
+        token_expires_at: string | null
+        scopes: string[] | null
+        webhook_subscribed: boolean
+        capture_lead_forms: boolean
+        capture_ig_messages: boolean
+        capture_whatsapp: boolean
+        auto_assign_strategy: 'unassigned' | 'round_robin' | 'specific_rep'
+        default_assignee_id: string | null
+        status: 'active' | 'expired' | 'error' | 'disconnected'
+        last_error: string | null
+        last_synced_at: string | null
+        connected_by: string | null
+        created_at: string
+        updated_at: string
+      }, 'id' | 'created_at' | 'updated_at'>
+
+      marketing_tracking_numbers: TableDef<{
+        id: string
+        phone_number: string
+        label: string
+        channel_type: 'whatsapp' | 'phone_call' | 'both'
+        platform: 'instagram' | 'facebook' | 'google' | 'website' | 'whatsapp' | 'offline'
+        campaign_name: string | null
+        branch_id: string | null
+        integration_id: string | null
+        is_active: boolean
+        created_by: string | null
+        created_at: string
+      }, 'id' | 'created_at', 'is_active'>
+
+      ad_insights_daily: TableDef<{
+        id: string
+        integration_id: string | null
+        platform: 'facebook' | 'instagram' | 'google' | 'audience_network' | 'messenger'
+        campaign_id: string
+        campaign_name: string | null
+        adset_id: string
+        adset_name: string | null
+        ad_id: string
+        ad_name: string | null
+        date_start: string
+        spend: number
+        impressions: number
+        clicks: number
+        leads_reported: number
+        currency: string
+        synced_at: string
+      }, 'id' | 'synced_at'>
+
+      webhook_events_log: TableDef<{
+        id: string
+        provider: string
+        event_type: string
+        external_event_id: string | null
+        payload: Json
+        status: 'pending' | 'processed' | 'skipped' | 'failed'
+        error_message: string | null
+        attempts: number
+        created_at: string
+        processed_at: string | null
+      }, 'id' | 'created_at'>
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      get_marketing_integrations: {
+        Args: Record<string, never>
+        Returns: any[]
+      }
       create_quick_task: {
         Args: {
           p_employee_id: string | undefined

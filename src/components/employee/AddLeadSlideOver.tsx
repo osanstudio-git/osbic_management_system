@@ -7,6 +7,7 @@ import {
   Building2, Phone, Clock, Loader2, ShieldAlert, Boxes, FileText
 } from 'lucide-react';
 import { useLeads, useCreateLead, useCheckDuplicateLead } from '../../hooks/shared/useLeads';
+import { useMarketingIntegrations } from '../../hooks/employee/useMarketingIntegrations';
 import { useAdminServices } from '../../hooks/admin/useAdminServices';
 import { useAdminPackages } from '../../hooks/admin/useAdminPackages';
 import { useAuth } from '../../contexts/AuthContext';
@@ -55,10 +56,12 @@ export default function AddLeadSlideOver({ isOpen, onClose }: Props) {
     nationality: '',
     notes: '',
     next_follow_up_at: '',
+    receiving_phone_number: '',
   });
 
   const { useLeadSourcesList } = useLeads();
   const { data: sources } = useLeadSourcesList();
+  const { trackingNumbers } = useMarketingIntegrations(profile?.branch_id);
   const { data: servicesList } = useAdminServices();
   const { data: packagesList } = useAdminPackages();
 
@@ -102,6 +105,7 @@ export default function AddLeadSlideOver({ isOpen, onClose }: Props) {
         nationality: '',
         notes: '',
         next_follow_up_at: '',
+        receiving_phone_number: '',
       });
     }
   }, [isOpen]);
@@ -214,6 +218,8 @@ export default function AddLeadSlideOver({ isOpen, onClose }: Props) {
       }];
     }
 
+    const matchedTracking = trackingNumbers.find(t => t.phone_number === formData.receiving_phone_number);
+
     createLeadMutation.mutate({
       contact_name: formData.contact_name,
       contact_phone: formData.contact_phone,
@@ -230,6 +236,9 @@ export default function AddLeadSlideOver({ isOpen, onClose }: Props) {
       notes: finalNotes || undefined,
       next_follow_up_at: formData.next_follow_up_at || undefined,
       referral_name: isReferralSource ? formData.referral_name.trim() : undefined,
+      receiving_phone_number: formData.receiving_phone_number || undefined,
+      channel_platform: matchedTracking?.platform || undefined,
+      utm_campaign: matchedTracking?.campaign_name || undefined,
     }, {
       onSuccess: () => {
         toast.success('Lead added successfully!');
@@ -699,6 +708,26 @@ export default function AddLeadSlideOver({ isOpen, onClose }: Props) {
                         required
                       />
                     </motion.div>
+                  )}
+
+                  {trackingNumbers.length > 0 && (
+                    <div>
+                      <label className="block text-sm font-medium text-muted-foreground mb-1.5">
+                        Ad / Campaign Number Received On (Optional)
+                      </label>
+                      <select
+                        value={formData.receiving_phone_number}
+                        onChange={e => setFormData({ ...formData, receiving_phone_number: e.target.value })}
+                        className="w-full bg-muted/40 border border-border rounded-xl px-4 py-2.5 text-foreground focus:outline-none focus:border-gold transition-colors text-sm cursor-pointer"
+                      >
+                        <option value="" className="bg-card text-foreground">-- Not linked to an ad number --</option>
+                        {trackingNumbers.filter(tn => tn.is_active).map(tn => (
+                          <option key={tn.id} value={tn.phone_number} className="bg-card text-foreground">
+                            {tn.phone_number} · {tn.label} ({tn.platform.toUpperCase()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
 
                   {isReferralSource && (

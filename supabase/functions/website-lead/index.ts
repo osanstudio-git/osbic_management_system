@@ -1,170 +1,150 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { getSupabaseAdmin } from "../_shared/crypto.ts";
+import { normalizePhone, notifyInboundLead, resolveLeadSourceId } from "../_shared/leadIngestion.ts";
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || 'https://wyzwpmwspvksgkmesaah.supabase.co';
-const SERVICE_KEY = Deno.env.get('SERVICE_ROLE_KEY') || 
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind5endwbXdzcHZrc2drbWVzYWFoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NDk2NDQyNiwiZXhwIjoyMDkwNTQwNDI2fQ.SxQCYGN6L_yHkC93Wyum6ZnYu4ekBPbCFnhrIItSKk8';
-
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
 
   try {
     const payload = await req.json();
 
-    const {
-      contact_name,
-      contact_phone,
-      contact_email,
-      company_name,
-      utm_source,
-      utm_medium,
-      utm_campaign,
-      utm_term,
-      utm_content,
-      gclid,
-      fbclid,
-      landing_page_url,
-      notes,
-    } = payload;
+    const contactName = typeof payload?.contact_name === "string" ? payload.contact_name.trim() : "";
+    const contactPhone = typeof payload?.contact_phone === "string" ? payload.contact_phone.trim() : "";
+    const contactEmail = typeof payload?.contact_email === "string" ? payload.contact_email.trim() : "";
 
-    if (!contact_name || (!contact_phone && !contact_email)) {
+    if (!contactName || (!contactPhone && !contactEmail)) {
       return new Response(
         JSON.stringify({ error: "Missing required contact details (name and phone/email required)" }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Initialize Supabase Admin Client using Service Role Key
-    const supabase = createClient(SUPABASE_URL, SERVICE_KEY, {
-      auth: { persistSession: false }
-    });
-
-    // Clean phone number
-    let cleanPhone = (contact_phone || '').trim().replace(/\s+/g, '');
-    if (cleanPhone && !cleanPhone.startsWith('+')) {
-      if (cleanPhone.startsWith('968') || cleanPhone.startsWith('971') || cleanPhone.startsWith('966')) {
-        cleanPhone = `+${cleanPhone}`;
-      } else if (cleanPhone.length === 8 && (cleanPhone.startsWith('7') || cleanPhone.startsWith('9'))) {
-        cleanPhone = `+968${cleanPhone}`;
-      } else {
-        cleanPhone = `+${cleanPhone}`;
-      }
+    if (contactName.length > 150 || contactPhone.length > 40 || contactEmail.length > 150) {
+      return new Response(
+        JSON.stringify({ error: "Invalid input length" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
-    // Detect source
-    let sourceName = 'Website (setup.osbic.net)';
-    if (gclid || utm_source?.toLowerCase().includes('google')) {
-      sourceName = 'Google Ads';
-    } else if (fbclid || utm_source?.toLowerCase().includes('meta') || utm_source?.toLowerCase().includes('facebook')) {
-      sourceName = 'Meta Ads (FB/IG)';
+    const supabase = getSupabaseAdmin();
+    const cleanPhone = normalizePhone(contactPhone);
+
+    const utmSource = typeof payload.utm_source === "string" ? payload.utm_source.trim().slice(0, 100) : null;
+    const utmMedium = typeof payload.utm_medium === "string" ? payload.utm_medium.trim().slice(0, 100) : null;
+    const utmCampaign = typeof payload.utm_campaign === "string" ? payload.utm_campaign.trim().slice(0, 200) : null;
+    const gclid = typeof payload.gclid === "string" ? payload.gclid.trim().slice(0, 200) : null;
+    const fbclid = typeof payload.fbclid === "string" ? payload.fbclid.trim().slice(0, 200) : null;
+
+    let sourceName = "Website (setup.osbic.net)";
+    let channelPlatform = "website";
+    const srcLower = (utmSource || "").toLowerCase();
+
+    if (gclid || srcLower.includes("google")) {
+      sourceName = "Google Ads";
+      channelPlatform = "google";
+    } else if (srcLower.includes("instagram") || srcLower === "ig") {
+      sourceName = "Instagram Ads";
+      channelPlatform = "instagram";
+    } else if (fbclid || srcLower.includes("meta") || srcLower.includes("facebook")) {
+      sourceName = "Meta Ads (FB/IG)";
+      channelPlatform = "facebook";
+    } else if (srcLower.includes("whatsapp")) {
+      sourceName = "WhatsApp Direct";
+      channelPlatform = "whatsapp";
     }
 
-    let matchedSourceId = null;
-    try {
-      const { data: matchedSource } = await supabase
-        .from('lead_sources')
-        .select('id')
-        .ilike('name', `%${sourceName}%`)
-        .limit(1)
-        .maybeSingle();
-      if (matchedSource?.id) matchedSourceId = matchedSource.id;
-    } catch (e) {
-      console.warn("Source lookup warning:", e);
-    }
+    const matchedSourceId = await resolveLeadSourceId(supabase, [sourceName, "Website"]);
+    const receivingNumber = normalizePhone(payload.receiving_phone_number);
 
-    // Insert Lead Record
     const { data: insertedLead, error: insertError } = await supabase
-      .from('leads')
-      .insert([{
-        contact_name: contact_name.trim(),
-        contact_phone: cleanPhone || null,
-        contact_whatsapp: cleanPhone || null,
-        contact_email: contact_email?.trim() || null,
-        company_name: company_name?.trim() || 'Company Formation in Oman',
-        source_id: matchedSourceId,
-        status: 'new',
-        utm_source: utm_source || null,
-        utm_medium: utm_medium || null,
-        utm_campaign: utm_campaign || null,
-        utm_term: utm_term || null,
-        utm_content: utm_content || null,
-        gclid: gclid || null,
-        fbclid: fbclid || null,
-        landing_page_url: landing_page_url || 'https://setup.osbic.net',
-        notes: notes || `Direct Inbound Lead from ${landing_page_url || 'https://setup.osbic.net'}`,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }])
-      .select()
+      .from("leads")
+      .insert([
+        {
+          contact_name: contactName,
+          contact_phone: cleanPhone,
+          contact_whatsapp: cleanPhone,
+          contact_email: contactEmail || null,
+          company_name: typeof payload.company_name === "string" && payload.company_name.trim()
+            ? payload.company_name.trim().slice(0, 200)
+            : "Company Formation in Oman",
+          source_id: matchedSourceId,
+          status: "new",
+          channel_platform: channelPlatform,
+          source_account: typeof payload.landing_page_url === "string" ? "setup.osbic.net" : sourceName,
+          utm_source: utmSource,
+          utm_medium: utmMedium,
+          utm_campaign: utmCampaign,
+          utm_term: typeof payload.utm_term === "string" ? payload.utm_term.trim().slice(0, 200) : null,
+          utm_content: typeof payload.utm_content === "string" ? payload.utm_content.trim().slice(0, 200) : null,
+          gclid,
+          fbclid,
+          receiving_phone_number: receivingNumber,
+          landing_page_url: typeof payload.landing_page_url === "string" && /^https?:\/\//i.test(payload.landing_page_url)
+            ? payload.landing_page_url.slice(0, 500)
+            : "https://setup.osbic.net",
+          notes: typeof payload.notes === "string"
+            ? payload.notes.slice(0, 1000)
+            : "Direct Inbound Lead from setup.osbic.net",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ])
+      .select("id, lead_code")
       .single();
 
     if (insertError) {
-      console.error('Database lead insert error:', insertError);
+      console.error("Database lead insert error:", insertError.message);
       return new Response(
-        JSON.stringify({ error: insertError.message, details: insertError }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: "Failed to record lead" }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Log interaction (safely non-blocking)
     try {
-      await supabase.from('lead_interactions').insert([{
-        lead_id: insertedLead.id,
-        type: 'note',
-        direction: 'inbound',
-        notes: `Inbound form submission via ${sourceName}. Campaign: ${utm_campaign || 'Direct'}. GCLID: ${gclid ? 'Yes' : 'No'}.`
-      }]);
+      await supabase.from("lead_interactions").insert([
+        {
+          lead_id: insertedLead.id,
+          type: "note",
+          direction: "inbound",
+          notes: `Inbound form submission via ${sourceName}. Campaign: ${utmCampaign || "Direct"}.`,
+        },
+      ]);
     } catch (intErr) {
       console.warn("Interaction log non-fatal error:", intErr);
     }
 
-    // Notify staff (safely non-blocking)
-    try {
-      const { data: staff } = await supabase
-        .from('profiles')
-        .select('id')
-        .or('can_do_sales.eq.true,is_manager.eq.true,role.eq.admin');
-
-      if (staff && staff.length > 0) {
-        await supabase.from('notifications').insert(
-          staff.map((s: any) => ({
-            recipient_id: s.id,
-            type: 'alert',
-            title: `⚡ New Lead: ${contact_name}`,
-            body: `From ${sourceName} (${cleanPhone || contact_email})`,
-            metadata: { lead_id: insertedLead.id, source: sourceName },
-            is_read: false
-          }))
-        );
-      }
-    } catch (notifErr) {
-      console.warn("Notification non-fatal error:", notifErr);
-    }
+    await notifyInboundLead(supabase, {
+      leadId: insertedLead.id,
+      contactName,
+      contactSummary: cleanPhone || contactEmail,
+      platformLabel: sourceName,
+    });
 
     return new Response(
       JSON.stringify({
         success: true,
         message: "Lead received successfully",
         lead_id: insertedLead.id,
-        lead_code: insertedLead.lead_code || null
+        lead_code: insertedLead.lead_code || null,
       }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-
   } catch (err: any) {
-    console.error("General Edge function error:", err);
+    console.error("Website lead error:", err);
     return new Response(
-      JSON.stringify({ error: err.message || "Internal server error" }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify({ error: "Internal server error" }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });

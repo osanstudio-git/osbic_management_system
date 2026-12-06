@@ -198,6 +198,9 @@ export const useCreateLead = () => {
       created_at?: string;
       service_required?: string;
       interested_services?: any[];
+      receiving_phone_number?: string;
+      channel_platform?: string;
+      utm_campaign?: string;
     }) => {
       const { services, created_at, ...leadPayload } = leadData;
       
@@ -438,6 +441,20 @@ export const useUpdateLead = () => {
         .single();
 
       if (error) throw error;
+
+      // Best-effort Meta Conversions API feedback when a lead converts (never blocks conversion)
+      if (updates.status === 'converted' && data?.id) {
+        supabase.functions
+          .invoke('marketing-automations', {
+            body: {
+              action: 'send_capi_conversion',
+              lead_id: data.id,
+              value_omr: Number(updates.total_amount ?? updates.quoted_amount ?? data.total_amount ?? data.quoted_amount ?? 0),
+            },
+          })
+          .catch(() => {});
+      }
+
       return data;
     },
     onSuccess: (data) => {

@@ -29,7 +29,8 @@ import {
   Compass,
   BarChart3,
   BookOpen,
-  TrendingUp
+  TrendingUp,
+  Link2
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
@@ -77,6 +78,7 @@ const AdminSidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed, mobileM
     { id: 'golden_visa', icon: Crown, label: 'Golden Visa Desk', path: '/admin/golden-visa' },
     { id: 'global_visa', icon: Plane, label: 'Global Tourist Visas', path: '/admin/global-visa' },
     { id: 'marketing', icon: Megaphone, label: 'sidebar.marketing', path: '/admin/marketing' },
+    { id: 'marketing_channels', icon: Link2, label: 'Connected Channels', path: '/admin/marketing/channels' },
     { id: 'approvals', icon: Shield, label: 'sidebar.approvals', path: '/admin/approvals', badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined },
     { id: 'finance', icon: Wallet, label: 'sidebar.finance', path: '/admin/finance' },
     { id: 'accounts', icon: Wallet, label: 'Accounts & Verification', path: '/admin/accounts' },
@@ -164,6 +166,7 @@ const AdminSidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed, mobileM
           <motion.div key={item.id} variants={itemVariants}>
             <NavLink
               to={item.path}
+              end={item.path === '/admin/marketing'}
               onClick={() => {
                 if (window.innerWidth < 768) {
                   setMobileMenuOpen(false);

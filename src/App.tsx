@@ -58,6 +58,7 @@ import EmployeeMessages from './pages/employee/Messages';
 import EmployeeReports from './pages/employee/Reports';
 import EmployeeLeads from './pages/employee/Leads';
 import MarketingHub from './pages/employee/MarketingHub';
+import MarketingChannelsPage from './pages/employee/MarketingChannelsPage';
 import PackageGroupDetail from './pages/employee/PackageGroupDetail';
 import SaudiB2BWorkspace from './pages/employee/SaudiB2BWorkspace';
 import B2BProposalBuilder from './pages/employee/B2BProposalBuilder';
@@ -502,6 +503,7 @@ function App() {
               <Route path="leads" element={<AdminLeads />} />
               <Route path="migrate" element={<MigrateReportDashboard />} />
               <Route path="marketing" element={<MarketingHub />} />
+              <Route path="marketing/channels" element={<MarketingChannelsPage />} />
               <Route path="b2b/proposals/new" element={<B2BProposalBuilder />} />
               <Route path="b2b/proposals/:id" element={<B2BProposalBuilder />} />
               <Route path="b2b-saudi" element={<SaudiB2BWorkspace />} />
@@ -542,6 +544,7 @@ function App() {
               <Route path="quotations/:id" element={<QuotationBuilder />} />
               <Route path="leads" element={<EmployeeLeads />} />
               <Route path="marketing" element={<MarketingHub />} />
+              <Route path="marketing/channels" element={<MarketingChannelsPage />} />
               <Route path="packages/groups/:id" element={<PackageGroupDetail />} />
               <Route path="my-tasks" element={<MyTasks />} />
               <Route path="task-pool" element={<TaskPool />} />

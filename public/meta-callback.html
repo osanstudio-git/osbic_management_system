@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OSBIC Meta Connection</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0A0F1E;
+      color: #F8FAFC;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .card {
+      max-width: 440px;
+      width: 100%;
+      background: #111827;
+      border: 1px solid #1F2937;
+      border-radius: 20px;
+      padding: 28px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+    .badge.ok { background: rgba(16, 185, 129, 0.15); color: #34D399; }
+    .badge.err { background: rgba(239, 68, 68, 0.15); color: #F87171; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #94A3B8; line-height: 1.55; margin: 0 0 20px; word-break: break-word; }
+    .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    button, a {
+      background: #D4AF37;
+      color: #0A0F1E;
+      border: none;
+      border-radius: 12px;
+      padding: 10px 18px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+    }
+    .secondary {
+      background: #1F2937;
+      color: #F8FAFC;
+      border: 1px solid #374151;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="badge" class="badge">...</div>
+    <h1 id="title">Processing Meta Connection</h1>
+    <p id="message">Please wait...</p>
+    <div class="actions">
+      <button id="closeBtn" type="button" onclick="window.close()">Close Window</button>
+      <a id="backLink" href="/employee/marketing/channels" class="secondary">Open Channel Connections</a>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var status = params.get("status");
+      var ok = status === "ok";
+      var count = Number(params.get("count") || "0") || 0;
+      var msg = params.get("message") || (ok
+        ? "Meta & Instagram channels connected."
+        : "Connection could not complete. Please close this window and try again.");
+
+      var badgeEl = document.getElementById("badge");
+      var titleEl = document.getElementById("title");
+      var msgEl = document.getElementById("message");
+
+      badgeEl.className = "badge " + (ok ? "ok" : "err");
+      badgeEl.textContent = ok ? "✓" : "!";
+      titleEl.textContent = ok ? "Meta & Instagram Connected" : "Connection Could Not Complete";
+      msgEl.textContent = msg;
+
+      var payload = {
+        type: ok ? "OSBIC_META_OAUTH_SUCCESS" : "OSBIC_META_OAUTH_ERROR",
+        message: msg,
+        count: count,
+        ts: Date.now()
+      };
+
+      // 1. Direct opener postMessage (works when browser preserves window.opener)
+      try {
+        if (window.opener) {
+          window.opener.postMessage(payload, window.location.origin);
+        }
+      } catch (e) {}
+
+      // 2. BroadcastChannel (works across same-origin tabs even when Meta COOP drops window.opener)
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          var bc = new BroadcastChannel("osbic_meta_oauth");
+          bc.postMessage(payload);
+          bc.close();
+        }
+      } catch (e) {}
+
+      // 3. localStorage event fallback
+      try {
+        localStorage.setItem("osbic_meta_oauth_result", JSON.stringify(payload));
+      } catch (e) {}
+
+      if (ok) {
+        setTimeout(function () {
+          try { window.close(); } catch (e) {}
+        }, 1200);
+      }
+    })();
+  </script>
+</body>
+</html>
