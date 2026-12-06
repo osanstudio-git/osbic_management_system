@@ -128,6 +128,9 @@ export const AssignToOmanOpsModal: React.FC<Props> = ({
         .from('leads')
         .update({
           status: 'converted',
+          client_id: clientId || lead.client_id || null,
+          converted_job_id: newJob.id,
+          converted_at: new Date().toISOString(),
           conversion_date: new Date().toISOString().split('T')[0],
           b2b_flow_type: 'inbound_oman_exec',
           call_status: '1st Call Done'

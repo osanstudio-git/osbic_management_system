@@ -32,6 +32,39 @@ export default function SaudiB2BWorkspace() {
     }
   });
 
+  const { data: b2bJobs = [], refetch: refetchB2bJobs } = useQuery<any[]>({
+    queryKey: ['b2b_workspace_jobs'],
+    queryFn: async () => {
+      const { data: jobsData, error } = await supabase
+        .from('jobs')
+        .select('id, job_code, custom_name, status, client_id, ops_employee_id, employee_id, b2b_flow_type, created_at')
+        .order('created_at', { ascending: false })
+        .limit(300);
+
+      if (error || !jobsData) return [];
+
+      const opsIds = Array.from(
+        new Set(jobsData.map((j: any) => j.ops_employee_id).filter(Boolean))
+      ) as string[];
+
+      const opsMap = new Map<string, string>();
+      if (opsIds.length > 0) {
+        const { data: profs } = await supabase
+          .from('profiles')
+          .select('id, full_name')
+          .in('id', opsIds);
+        for (const p of profs || []) {
+          opsMap.set(p.id, p.full_name || 'Ops Specialist');
+        }
+      }
+
+      return jobsData.map((j: any) => ({
+        ...j,
+        ops_assignee_name: j.ops_employee_id ? opsMap.get(j.ops_employee_id) || 'Assigned' : null,
+      }));
+    }
+  });
+
   const { data: b2bProposals = [], refetch: refetchProposals } = useQuery<Invoice[]>({
     queryKey: ['b2b_strategic_proposals_list'],
     queryFn: async () => {
@@ -410,6 +443,19 @@ Please initiate ground procedures in KSA.`;
                   ) : (
                     (activeTab === 'outbound' ? outboundLeads : inboundLeads).map((lead) => {
                       const partner = partners.find(p => p.id === lead.b2b_partner_id);
+                      const matchedJob =
+                        (lead.converted_job_id ? b2bJobs.find((j) => j.id === lead.converted_job_id) : undefined) ||
+                        (lead.client_id
+                          ? b2bJobs.find((j) => j.client_id === lead.client_id && j.b2b_flow_type === 'inbound_oman_exec') ||
+                            b2bJobs.find((j) => j.client_id === lead.client_id)
+                          : undefined);
+
+                      const jobStatusColor =
+                        matchedJob?.status === 'completed'
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : matchedJob?.status === 'cancelled' || matchedJob?.status === 'on_hold'
+                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          : 'bg-blue-500/15 text-blue-400 border-blue-500/30';
 
                       return (
                         <tr key={lead.id} className="hover:bg-muted/50 transition-colors">
@@ -454,9 +500,24 @@ Please initiate ground procedures in KSA.`;
                           </td>
 
                           <td className="px-6 py-4">
-                            <span className="capitalize px-2.5 py-1 bg-muted text-foreground rounded-md text-xs font-semibold">
-                              {lead.status}
-                            </span>
+                            <div className="space-y-1.5">
+                              <span className="capitalize px-2.5 py-1 bg-muted text-foreground rounded-md text-xs font-semibold inline-block">
+                                {lead.status}
+                              </span>
+                              {matchedJob && (
+                                <div className="space-y-1 pt-0.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${jobStatusColor}`}>
+                                      {matchedJob.job_code || 'JOB'} · {String(matchedJob.status || 'active').replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
+                                    <Users size={11} className="shrink-0" />
+                                    <span>Assigned to: {matchedJob.ops_assignee_name || 'Oman Ops'}</span>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           </td>
 
                           <td className="px-6 py-4 font-semibold text-foreground text-xs font-mono">
@@ -469,11 +530,15 @@ Please initiate ground procedures in KSA.`;
                               {activeTab === 'inbound' && (
                                 <button
                                   onClick={() => setSelectedLeadForOps(lead)}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs rounded-xl font-bold transition-all shadow-sm flex items-center gap-1.5 active:scale-95"
+                                  className={`px-3 py-1.5 text-xs rounded-xl font-bold transition-all shadow-sm flex items-center gap-1.5 active:scale-95 ${
+                                    matchedJob
+                                      ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30'
+                                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                  }`}
                                   title="Assign to Oman Ops with OMR Gov Fee calculation"
                                 >
                                   <ArrowDownLeft size={13} />
-                                  <span>Assign Oman Ops</span>
+                                  <span>{matchedJob ? 'Reassign / Add Job' : 'Assign Oman Ops'}</span>
                                 </button>
                               )}
 
@@ -891,6 +956,7 @@ Please initiate ground procedures in KSA.`;
         lead={selectedLeadForOps}
         onSuccess={() => {
           refetchLeads();
+          refetchB2bJobs();
         }}
         defaultSarRate={sarRate}
       />
