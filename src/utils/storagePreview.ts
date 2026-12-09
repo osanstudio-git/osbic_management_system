@@ -13,18 +13,25 @@ export async function resolveDocumentUrl(rawPath?: string | null): Promise<strin
     return trimmed;
   }
 
-  const cleanPath = trimmed.startsWith('documents/') ? trimmed.slice('documents/'.length) : trimmed;
-
-  try {
-    const { data, error } = await supabase.storage.from('documents').createSignedUrl(cleanPath, 3600);
-    if (!error && data?.signedUrl) {
-      return data.signedUrl;
-    }
-  } catch (err) {
-    console.warn('createSignedUrl failed, falling back to public URL:', err);
+  const candidates = [trimmed];
+  if (trimmed.startsWith('documents/')) {
+    candidates.push(trimmed.slice('documents/'.length));
+  } else {
+    candidates.push(`documents/${trimmed}`);
   }
 
-  const { data: pubData } = supabase.storage.from('documents').getPublicUrl(cleanPath);
+  for (const pathCandidate of candidates) {
+    try {
+      const { data, error } = await supabase.storage.from('documents').createSignedUrl(pathCandidate, 3600);
+      if (!error && data?.signedUrl) {
+        return data.signedUrl;
+      }
+    } catch (err) {
+      console.warn('createSignedUrl failed for candidate:', pathCandidate, err);
+    }
+  }
+
+  const { data: pubData } = supabase.storage.from('documents').getPublicUrl(trimmed);
   return pubData?.publicUrl || null;
 }
 

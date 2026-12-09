@@ -23,6 +23,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { supabase } from '../../lib/supabase';
+import { resolveDocumentUrl } from '../../utils/storagePreview';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBranch } from '../../contexts/BranchContext';
 import { useHRAdminAudit, type SalesAuditItem, type GovOutflowItem } from '../../hooks/employee/useHRAdminAudit';
@@ -167,27 +168,13 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
 
   const handleOpenReceiptPreview = async (rawPath: string, title: string) => {
     if (!rawPath) return;
-    if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
-      setPreviewReceiptUrl(rawPath);
-      setPreviewReceiptTitle(title);
+    const resolved = await resolveDocumentUrl(rawPath);
+    if (!resolved) {
+      toast.error('Could not load receipt preview.');
       return;
     }
-
-    try {
-      const cleanPath = rawPath.startsWith('documents/') ? rawPath.slice('documents/'.length) : rawPath;
-      const { data } = await supabase.storage.from('documents').createSignedUrl(cleanPath, 3600);
-      if (data?.signedUrl) {
-        setPreviewReceiptUrl(data.signedUrl);
-      } else {
-        const { data: pubData } = supabase.storage.from('documents').getPublicUrl(cleanPath);
-        setPreviewReceiptUrl(pubData.publicUrl);
-      }
-      setPreviewReceiptTitle(title);
-    } catch (err) {
-      console.error('Error creating signed URL for receipt:', err);
-      setPreviewReceiptUrl(rawPath);
-      setPreviewReceiptTitle(title);
-    }
+    setPreviewReceiptUrl(resolved);
+    setPreviewReceiptTitle(title);
   };
 
   const [editingEmployee, setEditingEmployee] = useState<any | null>(null);
