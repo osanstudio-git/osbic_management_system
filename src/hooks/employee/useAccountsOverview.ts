@@ -48,7 +48,7 @@ export const useAccountsOverview = (branchId?: string | null) => {
           ops:profiles!ops_employee_id(full_name),
           expenses:job_expenses(amount, status),
           payments:job_payments(amount, status, payment_method, created_at, reference_number, notes),
-          services:job_services(service_name, quantity, total_fee, ministry_fee, work_fee)
+          services:job_services(id, service_name, quantity, total_fee, ministry_fee, work_fee, gov_fee_actual_paid, gov_receipt_url)
         `)
         .order('created_at', { ascending: false });
 

@@ -9,6 +9,8 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
 import { useBranch } from '../../../contexts/BranchContext';
 import { AccountsNavHeader } from '../../../components/employee/accounts/AccountsNavHeader';
+import { DocumentPreviewModal } from '../../../components/employee/accounts/DocumentPreviewModal';
+import { resolveDocumentUrl } from '../../../utils/storagePreview';
 import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isWithinInterval } from 'date-fns';
 import toast from 'react-hot-toast';
 
@@ -19,6 +21,7 @@ export default function GovFeesAudit() {
   const [searchQuery, setSearchQuery] = useState('');
   const [entityFilter, setEntityFilter] = useState('all');
   const [varianceFilter, setVarianceFilter] = useState<'all' | 'variance_only' | 'matched'>('all');
+  const [previewDoc, setPreviewDoc] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
 
   // Fetch Government Services & Fees
   const { data: rawServices = [], isLoading, refetch } = useQuery({
@@ -146,14 +149,13 @@ export default function GovFeesAudit() {
     return { totalEst, totalActual, netVariance, missingReceipts };
   }, [filteredGovItems]);
 
-  const handleOpenReceipt = async (filePath: string) => {
-    try {
-      const { data, error } = await supabase.storage.from('documents').createSignedUrl(filePath, 3600);
-      if (error) throw error;
-      if (data?.signedUrl) window.open(data.signedUrl, '_blank');
-    } catch (e: any) {
-      toast.error('Could not preview slip: ' + e.message);
+  const handleOpenReceipt = async (filePath: string, title = 'Government Fee Receipt') => {
+    const resolved = await resolveDocumentUrl(filePath);
+    if (!resolved) {
+      toast.error('Could not preview government receipt.');
+      return;
     }
+    setPreviewDoc({ url: resolved, title });
   };
 
   const handleExportCSV = () => {
@@ -416,8 +418,13 @@ export default function GovFeesAudit() {
                       <td className="px-5 py-3.5 text-center">
                         {item.gov_receipt_url ? (
                           <button
-                            onClick={() => handleOpenReceipt(item.gov_receipt_url)}
-                            className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all inline-flex items-center gap-1 text-[10px] font-bold"
+                            onClick={() =>
+                              handleOpenReceipt(
+                                item.gov_receipt_url,
+                                `Gov Receipt · ${item.job?.job_code || item.service_name || 'Slip'}`
+                              )
+                            }
+                            className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer"
                           >
                             <Eye size={12} /> View Slip
                           </button>
@@ -438,6 +445,14 @@ export default function GovFeesAudit() {
           </table>
         </div>
       </div>
+
+      <DocumentPreviewModal
+        isOpen={Boolean(previewDoc)}
+        url={previewDoc?.url || null}
+        title={previewDoc?.title || 'Document Preview'}
+        subtitle={previewDoc?.subtitle}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   );
 }

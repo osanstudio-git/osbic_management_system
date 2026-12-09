@@ -15,6 +15,8 @@ import { useNavigate } from 'react-router-dom';
 import { downloadInvoice, downloadReceipt } from '../../utils/invoiceGenerator';
 import { getPaymentReceivedDate, formatPaymentReceivedDate } from '../../utils/paymentUtils';
 import AccountsNavHeader from '../../components/employee/accounts/AccountsNavHeader';
+import { DocumentPreviewModal } from '../../components/employee/accounts/DocumentPreviewModal';
+import { resolveDocumentUrl } from '../../utils/storagePreview';
 
 interface AccountsDashboardProps {
   hideHeader?: boolean;
@@ -44,6 +46,7 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
 
   const { branches, selectedBranchId, setSelectedBranchId, selectedBranch } = useBranch();
   const [activeTab, setActiveTab] = useState<'overview' | 'payments' | 'branches' | 'sales_report' | 'receivables' | 'govt_fees' | 'financials' | 'expenses' | 'history'>('overview');
+  const [previewDoc, setPreviewDoc] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
 
   // Payment Proof Modal State
   const [proofModalOpen, setProofModalOpen] = useState(false);
@@ -192,7 +195,8 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
           branch:branches(id, name, code),
           client:profiles!client_id(full_name, company_name, phone),
           sales_employee:profiles!sales_employee_id(full_name),
-          ops_employee:profiles!ops_employee_id(full_name)
+          ops_employee:profiles!ops_employee_id(full_name),
+          services:job_services(id, service_name, quantity, total_fee, ministry_fee, work_fee, gov_fee_actual_paid, gov_receipt_url)
         `)
         .order('created_at', { ascending: false });
 
@@ -217,7 +221,8 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
           branch:branches(id, name, code),
           client:profiles!client_id(full_name, company_name, phone),
           sales_employee:profiles!sales_employee_id(full_name),
-          ops_employee:profiles!ops_employee_id(full_name)
+          ops_employee:profiles!ops_employee_id(full_name),
+          services:job_services(id, service_name, quantity, total_fee, ministry_fee, work_fee, gov_fee_actual_paid, gov_receipt_url)
         `)
         .order('created_at', { ascending: false });
 
@@ -363,12 +368,12 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
 
     try {
       setProofLoading(true);
-      const { data, error } = await supabase.storage.from('documents').createSignedUrl(targetPath, 3600);
-      if (error || !data?.signedUrl) {
+      const resolved = await resolveDocumentUrl(targetPath);
+      if (!resolved) {
         toast.error('Could not load signed proof URL');
         return;
       }
-      setProofUrl(data.signedUrl);
+      setProofUrl(resolved);
       setProofModalOpen(true);
     } catch (err) {
       console.error('Error fetching proof image:', err);
@@ -556,16 +561,17 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
     }
   };
 
-  const handleViewReceipt = async (filePath: string) => {
-    try {
-      const { data, error } = await supabase.storage.from('documents').createSignedUrl(filePath, 3600);
-      if (error) throw error;
-      if (data?.signedUrl) {
-        window.open(data.signedUrl, '_blank');
-      }
-    } catch (err) {
+  const handleViewReceipt = async (filePath: string, title = 'Receipt Preview', subtitle?: string) => {
+    const resolved = await resolveDocumentUrl(filePath);
+    if (!resolved) {
       toast.error('Could not open document.');
+      return;
     }
+    setPreviewDoc({ url: resolved, title, subtitle });
+  };
+
+  const handleOpenPdfPreview = (blobUrl: string, title: string) => {
+    setPreviewDoc({ url: blobUrl, title });
   };
 
   // Branch Income Aggregations for Active Scope
@@ -2118,17 +2124,20 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
                           <th className="px-6 py-4 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Sales Staff</th>
                           <th className="px-6 py-4 text-[10px] font-bold text-muted-foreground uppercase tracking-widest text-right">Govt Fee (OMR)</th>
                           <th className="px-6 py-4 text-[10px] font-bold text-muted-foreground uppercase tracking-widest text-center">Payment Source</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-muted-foreground uppercase tracking-widest text-right">Documents</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
                         {govtJobs.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground">
+                            <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">
                               No government fee records logged yet.
                             </td>
                           </tr>
                         ) : (
-                          govtJobs.map((job: any) => (
+                          govtJobs.map((job: any) => {
+                            const govReceiptService = (job.services || []).find((s: any) => Boolean(s.gov_receipt_url));
+                            return (
                             <tr key={job.id} className="hover:bg-muted/10 transition-colors">
                               <td className="px-6 py-4">
                                 <div className="font-mono font-bold text-foreground text-sm">{job.job_code}</div>
@@ -2153,8 +2162,39 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
                                   {job.client_pays_ministry_fee ? 'Client Card Direct' : 'OSBIC Govt Treasury'}
                                 </span>
                               </td>
+                              <td className="px-6 py-4 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => downloadInvoice(job, 'full', 'view', handleOpenPdfPreview)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Eye size={12} /> Invoice
+                                  </button>
+                                  {govReceiptService?.gov_receipt_url ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleViewReceipt(
+                                          govReceiptService.gov_receipt_url,
+                                          `Gov Fee Receipt · ${job.job_code}`,
+                                          govReceiptService.service_name || job.client?.full_name
+                                        )
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <FileText size={12} /> Gov Slip
+                                    </button>
+                                  ) : (
+                                    <span className="px-2 py-1 rounded-lg bg-muted/40 text-muted-foreground text-[10px] font-semibold">
+                                      No Slip
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
                             </tr>
-                          ))
+                          );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -2432,8 +2472,8 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
                 </div>
                 <div className="flex items-center gap-3">
                   <button
-                    onClick={() => downloadInvoice(jobDetailsTarget, 'view')}
-                    className="flex items-center gap-2 px-4 py-2 bg-primary/10 text-primary font-bold rounded-xl hover:bg-primary/20 transition-colors text-sm"
+                    onClick={() => downloadInvoice(jobDetailsTarget, 'full', 'view', handleOpenPdfPreview)}
+                    className="flex items-center gap-2 px-4 py-2 bg-primary/10 text-primary font-bold rounded-xl hover:bg-primary/20 transition-colors text-sm cursor-pointer"
                   >
                     <Eye className="w-4 h-4" /> View Invoice
                   </button>
@@ -2553,8 +2593,8 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
                                   {payment.status === 'verified' && (
                                     <div className="flex items-center justify-end gap-2">
                                       <button
-                                        onClick={(e) => { e.stopPropagation(); downloadReceipt(jobDetailsTarget, payment, 'view'); }}
-                                        className="p-2 text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                                        onClick={(e) => { e.stopPropagation(); downloadReceipt(jobDetailsTarget, payment, 'view', handleOpenPdfPreview); }}
+                                        className="p-2 text-primary hover:bg-primary/10 rounded-lg transition-colors cursor-pointer"
                                         title="View Receipt"
                                       >
                                         <Eye className="w-4 h-4" />
@@ -2641,6 +2681,15 @@ export default function AccountsDashboard({ hideHeader = false }: AccountsDashbo
         isOpen={isRecordIncomeOpen}
         onClose={() => setIsRecordIncomeOpen(false)}
         defaultBranchId={selectedBranchId}
+      />
+
+      {/* In-Page Invoice, Receipt & Gov Slip Preview Modal */}
+      <DocumentPreviewModal
+        isOpen={Boolean(previewDoc)}
+        url={previewDoc?.url || null}
+        title={previewDoc?.title || 'Document Preview'}
+        subtitle={previewDoc?.subtitle}
+        onClose={() => setPreviewDoc(null)}
       />
 
     </div>

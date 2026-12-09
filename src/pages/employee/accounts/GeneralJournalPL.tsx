@@ -10,6 +10,8 @@ import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useBranch } from '../../../contexts/BranchContext';
 import { AccountsNavHeader } from '../../../components/employee/accounts/AccountsNavHeader';
+import { DocumentPreviewModal } from '../../../components/employee/accounts/DocumentPreviewModal';
+import { resolveDocumentUrl } from '../../../utils/storagePreview';
 import { format, parseISO, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isWithinInterval } from 'date-fns';
 import toast from 'react-hot-toast';
 
@@ -23,6 +25,7 @@ export default function GeneralJournalPL() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'sales' | 'payment'>('all');
+  const [previewDoc, setPreviewDoc] = useState<{ url: string; title: string } | null>(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
 
   // Form State for Manual Journal Voucher
@@ -265,13 +268,12 @@ export default function GeneralJournalPL() {
   });
 
   const handleOpenReceipt = async (filePath: string) => {
-    try {
-      const { data, error } = await supabase.storage.from('documents').createSignedUrl(filePath, 3600);
-      if (error) throw error;
-      if (data?.signedUrl) window.open(data.signedUrl, '_blank');
-    } catch (e: any) {
-      toast.error('Could not preview receipt: ' + e.message);
+    const resolved = await resolveDocumentUrl(filePath);
+    if (!resolved) {
+      toast.error('Could not preview receipt.');
+      return;
     }
+    setPreviewDoc({ url: resolved, title: 'Journal Receipt / Proof' });
   };
 
   const handleExportCSV = () => {
@@ -706,6 +708,13 @@ export default function GeneralJournalPL() {
           </div>
         )}
       </AnimatePresence>
+
+      <DocumentPreviewModal
+        isOpen={Boolean(previewDoc)}
+        url={previewDoc?.url || null}
+        title={previewDoc?.title || 'Journal Receipt'}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   );
 }

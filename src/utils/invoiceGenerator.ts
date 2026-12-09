@@ -28,7 +28,21 @@ export const printVectorInvoiceHtml = (htmlContent: string) => {
   }, 300);
 };
 
-const generatePdfFromHtml = async (htmlContent: string, fileName: string, action: 'download' | 'view' = 'download') => {
+const generatePdfFromHtml = async (
+  htmlContent: string,
+  fileName: string,
+  action: 'download' | 'view' = 'download',
+  onPreview?: (blobUrl: string, title: string) => void
+) => {
+  // Open preview tab synchronously before async rendering so browsers do not popup-block it
+  const previewWindow = action === 'view' && !onPreview ? window.open('', '_blank') : null;
+  if (previewWindow) {
+    previewWindow.document.write(
+      `<!DOCTYPE html><html><head><title>Preparing ${fileName}...</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0f1e;color:#e2e8f0;font-family:system-ui,sans-serif;font-size:14px}</style></head><body>Generating PDF document...</body></html>`
+    );
+    previewWindow.document.close();
+  }
+
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-9999px';
@@ -99,11 +113,21 @@ const generatePdfFromHtml = async (htmlContent: string, fileName: string, action
       }
     }
 
-    // Handle view action by opening in a new tab
+    // Handle view action via in-app callback or pre-opened tab iframe
     if (action === 'view') {
       const pdfBlob = pdf.output('blob');
       const blobUrl = URL.createObjectURL(pdfBlob);
-      window.open(blobUrl, '_blank');
+      if (onPreview) {
+        onPreview(blobUrl, fileName);
+      } else if (previewWindow) {
+        previewWindow.document.open();
+        previewWindow.document.write(
+          `<!DOCTYPE html><html><head><title>${fileName}</title><style>html,body{margin:0;height:100%;background:#111}iframe{border:0;width:100%;height:100%}</style></head><body><iframe src="${blobUrl}"></iframe></body></html>`
+        );
+        previewWindow.document.close();
+      } else {
+        window.open(blobUrl, '_blank');
+      }
       return;
     }
 
@@ -111,6 +135,7 @@ const generatePdfFromHtml = async (htmlContent: string, fileName: string, action
     pdf.save(pdfFileName);
   } catch (err) {
     console.error('Failed to generate PDF:', err);
+    if (previewWindow && !previewWindow.closed) previewWindow.close();
     printVectorInvoiceHtml(htmlContent);
   } finally {
     document.body.removeChild(container);
@@ -177,7 +202,8 @@ export const formatOmrNumberToWords = (amount: number): string => {
 export const downloadInvoice = (
   job: Job, 
   typeOrAction: 'advance' | 'remaining' | 'full' | 'download' | 'view' = 'full', 
-  actionParam: 'download' | 'view' = 'download'
+  actionParam: 'download' | 'view' = 'download',
+  onPreview?: (blobUrl: string, title: string) => void
 ) => {
   let type: 'advance' | 'remaining' | 'full' = 'full';
   let action: 'download' | 'view' = actionParam;
@@ -431,7 +457,7 @@ export const downloadInvoice = (
     </html>
   `;
 
-  generatePdfFromHtml(invoiceHtml, `Invoice_${job.job_code}`, action);
+  generatePdfFromHtml(invoiceHtml, `Invoice_${job.job_code}`, action, onPreview);
 };
 
 export const downloadCustomInvoice = (invoice: any, action: 'download' | 'view' = 'download') => {
@@ -679,7 +705,12 @@ export const downloadCustomInvoice = (invoice: any, action: 'download' | 'view' 
   generatePdfFromHtml(invoiceHtml, `Invoice_${invoice.invoice_number || 'DRAFT'}`, action);
 };
 
-export const downloadReceipt = (job: any, payment: any, action: 'download' | 'view' = 'download') => {
+export const downloadReceipt = (
+  job: any,
+  payment: any,
+  action: 'download' | 'view' = 'download',
+  onPreview?: (blobUrl: string, title: string) => void
+) => {
   const themeColor = '#3b98d3'; // Use the requested light blue for receipts
   const dateStr = payment.created_at 
     ? new Date(payment.created_at).toLocaleDateString()
@@ -942,5 +973,5 @@ export const downloadReceipt = (job: any, payment: any, action: 'download' | 'vi
     </html>
   `;
 
-  generatePdfFromHtml(receiptHtml, `Receipt_${receiptNumber}`, action);
+  generatePdfFromHtml(receiptHtml, `Receipt_${receiptNumber}`, action, onPreview);
 };
