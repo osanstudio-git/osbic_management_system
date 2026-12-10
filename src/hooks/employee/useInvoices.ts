@@ -373,6 +373,42 @@ export const useUpdateInvoiceStatus = () => {
   });
 };
 
+export const useRecordInvoicePayment = () => {
+  const qc = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: {
+      invoiceId: string;
+      amount: number;
+      paymentDate: string;
+      paymentMode: string;
+      paymentType: 'full' | 'partial';
+      referenceNumber?: string;
+      notes?: string;
+    }) => {
+      const { data, error } = await (supabase.rpc as any)('record_invoice_payment_to_accounts', {
+        p_invoice_id: payload.invoiceId,
+        p_amount: payload.amount,
+        p_payment_date: payload.paymentDate,
+        p_payment_mode: payload.paymentMode,
+        p_payment_type: payload.paymentType,
+        p_reference_number: payload.referenceNumber || null,
+        p_notes: payload.notes || null,
+      });
+      if (error) throw error;
+      return Array.isArray(data) ? data[0] : data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['invoices'] });
+      qc.invalidateQueries({ queryKey: ['invoice'] });
+      qc.invalidateQueries({ queryKey: ['branch_income_entries'] });
+      qc.invalidateQueries({ queryKey: ['accounts_overview'] });
+      qc.invalidateQueries({ queryKey: ['pending_payments'] });
+      qc.invalidateQueries({ queryKey: ['history_payments'] });
+    }
+  });
+};
+
 export const useDeleteInvoice = () => {
   const qc = useQueryClient();
 

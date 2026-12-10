@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronLeft, Save, Plus, Trash2, FileText, Printer, CheckCircle2, Edit, X, Eye, Download, AlertCircle, Receipt } from 'lucide-react';
-import { useInvoice, useSaveInvoice, useUpdateInvoiceStatus, useNextInvoiceNumber, type Invoice, type InvoiceItem } from '../../hooks/employee/useInvoices';
+import { useInvoice, useSaveInvoice, useUpdateInvoiceStatus, useRecordInvoicePayment, useNextInvoiceNumber, type Invoice, type InvoiceItem } from '../../hooks/employee/useInvoices';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { useAdminJobs, useEmployeeJobs } from '../../hooks/shared/useJobs';
@@ -29,6 +29,7 @@ const InvoiceBuilder = () => {
   const { data: initialData, isLoading: isLoadingInvoice } = useInvoice(id);
   const { mutateAsync: saveInvoice, isPending: isSaving } = useSaveInvoice();
   const { mutateAsync: updateStatus } = useUpdateInvoiceStatus();
+  const { mutateAsync: recordInvoicePayment, isPending: isRecordingPayment } = useRecordInvoicePayment();
   
   const [formData, setFormData] = useState<Invoice>({
     client_id: '',
@@ -49,6 +50,12 @@ const InvoiceBuilder = () => {
   const printRef = useRef<HTMLDivElement>(null);
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
   const [selectedPayMode, setSelectedPayMode] = useState('Bank Transfer');
+  const [customPayMode, setCustomPayMode] = useState('');
+  const [paymentType, setPaymentType] = useState<'full' | 'partial'>('full');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentRef, setPaymentRef] = useState('');
+  const [paymentNotes, setPaymentNotes] = useState('');
 
   // Scope clients and jobs: ops & sales employees need to invoice any client based on work
   const adminClientsQuery = useAdminClients();
@@ -402,24 +409,85 @@ const InvoiceBuilder = () => {
     `,
   });
 
+  const alreadyPaidAmount = Number(formData.metadata?.paid_amount) || (formData.status === 'paid' ? Number(formData.total_amount) || 0 : 0);
+  const remainingInvoiceBalance = Math.max(0, (Number(formData.total_amount) || 0) - alreadyPaidAmount);
+
+  const openPaymentModal = (defaultType: 'full' | 'partial' = 'full') => {
+    if (isNew) return toast.error('Please save the invoice first');
+    const rem = Math.max(0, (Number(formData.total_amount) || 0) - alreadyPaidAmount);
+    setPaymentType(defaultType);
+    setPaymentAmount((rem > 0 ? rem : Number(formData.total_amount) || 0).toFixed(3));
+    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setSelectedPayMode('Bank Transfer');
+    setCustomPayMode('');
+    setPaymentRef('');
+    setPaymentNotes('');
+    setIsPayModalOpen(true);
+  };
+
   const handleConfirmPaymentMode = async () => {
+    const numericAmount = parseFloat(paymentAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return toast.error('Please enter a valid payment amount greater than 0');
+    }
+    const finalMode = selectedPayMode === 'Other' ? (customPayMode.trim() || 'Other') : selectedPayMode;
+
     try {
-      await updateStatus({ id: id!, status: 'paid', terms: selectedPayMode });
-      setFormData(prev => ({ ...prev, status: 'paid', terms: selectedPayMode }));
-      toast.success(`Invoice marked as PAID via ${selectedPayMode}`);
+      const res = await recordInvoicePayment({
+        invoiceId: id!,
+        amount: numericAmount,
+        paymentDate,
+        paymentMode: finalMode,
+        paymentType,
+        referenceNumber: paymentRef.trim() || undefined,
+        notes: paymentNotes.trim() || undefined,
+      });
+
+      const nextStatus = (res?.new_status || (paymentType === 'full' ? 'paid' : 'partially_paid')) as Invoice['status'];
+      const newTotalPaid = Number(res?.total_paid ?? Math.min(Number(formData.total_amount) || 0, alreadyPaidAmount + numericAmount));
+
+      setFormData((prev) => ({
+        ...prev,
+        status: nextStatus,
+        paid_date: nextStatus === 'paid' ? paymentDate : prev.paid_date,
+        terms: finalMode,
+        metadata: {
+          ...(prev.metadata || {}),
+          paid_amount: newTotalPaid,
+          last_payment_date: paymentDate,
+          last_payment_mode: finalMode,
+          payment_history: [
+            ...((prev.metadata?.payment_history as any[]) || []),
+            {
+              amount: numericAmount,
+              payment_date: paymentDate,
+              payment_mode: finalMode,
+              payment_type: paymentType,
+              reference_number: paymentRef.trim() || null,
+              notes: paymentNotes.trim() || null,
+            },
+          ],
+        },
+      }));
+
+      toast.success(
+        nextStatus === 'paid'
+          ? `Invoice marked PAID (OMR ${numericAmount.toFixed(3)} via ${finalMode}) & synced to Accounts`
+          : `Partial payment recorded (OMR ${numericAmount.toFixed(3)} via ${finalMode}) & synced to Accounts`
+      );
       setIsPayModalOpen(false);
     } catch (err: any) {
-      console.error("Payment confirmation error:", err);
-      toast.error('Failed to save payment details: ' + (err.message || 'Unknown error'));
+      console.error('Payment confirmation error:', err);
+      toast.error('Failed to record payment: ' + (err.message || 'Unknown error'));
     }
   };
 
   const togglePaid = async () => {
     if (isNew) return toast.error('Please save the invoice first');
-    
+
     const isMarkingPaid = formData.status !== 'paid';
     if (isMarkingPaid) {
-      setIsPayModalOpen(true);
+      openPaymentModal('full');
       return;
     }
 
@@ -518,15 +586,15 @@ const InvoiceBuilder = () => {
                 {/* Payment Status Area — only for saved invoices of type 'invoice' */}
                 {!isNew && formData.type === 'invoice' && (
                   formData.status === 'paid' ? (
-                    // Already verified/paid — show receipt confirmation badge + View/Download Receipt actions
-                    <div className="flex items-center gap-2">
-                      <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl text-xs font-bold shadow-md shadow-emerald-500/5">
-                        <CheckCircle2 size={13} /> Receipt Issued
+                    // Already verified/paid — show paid stamp badge + View/Download Receipt actions
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 rounded-xl text-xs font-black tracking-wide shadow-md shadow-emerald-500/5">
+                        <CheckCircle2 size={14} /> PAID
                       </span>
                       <button
                         onClick={handleViewReceipt}
                         type="button"
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all shadow-lg shadow-primary/5"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all shadow-lg shadow-primary/5 cursor-pointer"
                         title="View Official Receipt"
                       >
                         <Eye size={12} /> View Receipt
@@ -534,45 +602,63 @@ const InvoiceBuilder = () => {
                       <button
                         onClick={handleDownloadReceipt}
                         type="button"
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all cursor-pointer"
                         title="Download Official Receipt"
                       >
                         <Download size={12} /> Download
                       </button>
+                      {isPrivileged && (
+                        <button
+                          onClick={togglePaid}
+                          type="button"
+                          className="px-2.5 py-1.5 border border-border text-muted-foreground hover:text-rose-400 rounded-xl text-[10px] font-bold transition-all cursor-pointer"
+                        >
+                          Revert
+                        </button>
+                      )}
+                    </div>
+                  ) : formData.status === 'partially_paid' ? (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/15 border border-amber-500/30 text-amber-500 rounded-xl text-xs font-bold">
+                        <AlertCircle size={13} />
+                        Partial Paid ({alreadyPaidAmount.toFixed(3)} / {(Number(formData.total_amount) || 0).toFixed(3)} OMR)
+                      </span>
+                      <button
+                        onClick={() => openPaymentModal('full')}
+                        type="button"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                      >
+                        <CheckCircle2 size={13} /> Record Balance
+                      </button>
+                      <button
+                        onClick={handleViewReceipt}
+                        type="button"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all cursor-pointer"
+                      >
+                        <Eye size={12} /> Receipt
+                      </button>
                     </div>
                   ) : (
-                    // Unpaid — check if there's a pending payment
-                    jobPayments && jobPayments.some(p => p.status === 'pending') ? (
-                      <div className="flex items-center gap-2">
+                    // Unpaid (with optional pending deposit notice)
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {jobPayments && jobPayments.some(p => p.status === 'pending') ? (
                         <span className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/10 border border-amber-500/25 text-amber-400 rounded-xl text-xs font-bold animate-pulse">
                           <AlertCircle size={13} /> Verification Pending
                         </span>
-                        <span className="text-[10px] text-muted-foreground/80 dark:text-muted-foreground/60 max-w-[200px] leading-tight">
-                          Connect with Accounts to verify the pending deposit.
-                        </span>
-                      </div>
-                    ) : (
-                      // Truly unpaid — no payments recorded
-                      <div className="flex items-center gap-2">
-                        <span className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-500/5 border border-rose-500/15 text-rose-400/80 rounded-xl text-xs font-bold">
+                      ) : (
+                        <span className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl text-xs font-bold">
                           <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                           Unpaid
                         </span>
-                        {isPrivileged ? (
-                          <button 
-                            onClick={togglePaid}
-                            type="button"
-                            className="flex items-center gap-1.5 px-3 py-1.5 border border-amber-500/20 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all"
-                          >
-                            <CheckCircle2 size={12} /> Override: Mark as Paid
-                          </button>
-                        ) : (
-                          <span className="text-[10px] text-muted-foreground/60 leading-tight">
-                            Record payment inside the Job's Ledger page.
-                          </span>
-                        )}
-                      </div>
-                    )
+                      )}
+                      <button
+                        onClick={() => openPaymentModal('full')}
+                        type="button"
+                        className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-600/20 cursor-pointer"
+                      >
+                        <CheckCircle2 size={13} /> Mark as Paid
+                      </button>
+                    </div>
                   )
                 )}
                
@@ -1051,7 +1137,7 @@ const InvoiceBuilder = () => {
 
       </div>
       
-      {/* Select Payment Mode Modal */}
+      {/* Record Invoice Payment Modal (Full / Partial, Date, Amount, Mode -> Syncs to Accounts) */}
       <AnimatePresence>
         {isPayModalOpen && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
@@ -1060,41 +1146,185 @@ const InvoiceBuilder = () => {
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative w-full max-w-sm bg-card border border-border rounded-3xl shadow-2xl overflow-hidden p-6"
+              className="relative w-full max-w-md bg-card border border-border rounded-3xl shadow-2xl overflow-hidden p-6"
             >
-              <div className="flex justify-between items-center mb-6">
+              <div className="flex justify-between items-start mb-5">
                 <div>
                   <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <CheckCircle2 size={18} className="text-blue-500" /> Select Payment Mode
+                    <CheckCircle2 size={18} className="text-emerald-500" /> Record Invoice Payment
                   </h3>
-                  <p className="text-xs text-muted-foreground mt-1">Specify how this invoice payment was processed.</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Logs payment on this invoice and updates Accounts automatically.
+                  </p>
                 </div>
-                <button onClick={() => setIsPayModalOpen(false)} className="text-muted-foreground hover:bg-muted p-2 rounded-full transition-colors">
+                <button onClick={() => setIsPayModalOpen(false)} className="text-muted-foreground hover:bg-muted p-2 rounded-full transition-colors cursor-pointer">
                   <X size={16} />
                 </button>
               </div>
 
               <div className="space-y-4">
+                {/* Summary Strip */}
+                <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-muted/30 border border-border text-xs">
+                  <div>
+                    <span className="text-[10px] text-muted-foreground block">Invoice Total</span>
+                    <span className="font-mono font-bold text-foreground">OMR {(Number(formData.total_amount) || 0).toFixed(3)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-muted-foreground block">Already Paid</span>
+                    <span className="font-mono font-bold text-emerald-500">OMR {alreadyPaidAmount.toFixed(3)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-muted-foreground block">Balance Due</span>
+                    <span className="font-mono font-bold text-amber-500">OMR {remainingInvoiceBalance.toFixed(3)}</span>
+                  </div>
+                </div>
+
+                {/* Full vs Partial Toggle */}
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">Payment Mode</label>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">Payment Type</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentType('full');
+                        setPaymentAmount((remainingInvoiceBalance > 0 ? remainingInvoiceBalance : Number(formData.total_amount) || 0).toFixed(3));
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        paymentType === 'full'
+                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                          : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                      }`}
+                    >
+                      Full Payment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentType('partial');
+                        if (parseFloat(paymentAmount) >= remainingInvoiceBalance && remainingInvoiceBalance > 0) {
+                          setPaymentAmount((remainingInvoiceBalance * 0.5).toFixed(3));
+                        }
+                      }}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        paymentType === 'partial'
+                          ? 'bg-amber-500 text-white border-amber-400 shadow-sm'
+                          : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                      }`}
+                    >
+                      Partial Payment
+                    </button>
+                  </div>
+                </div>
+
+                {/* Amount & Date */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">
+                      Amount Received (OMR) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      value={paymentAmount}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPaymentAmount(val);
+                        const num = parseFloat(val);
+                        if (Number.isFinite(num) && remainingInvoiceBalance > 0) {
+                          setPaymentType(num >= remainingInvoiceBalance - 0.001 ? 'full' : 'partial');
+                        }
+                      }}
+                      className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-sm font-mono font-bold text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">
+                      Payment Date *
+                    </label>
+                    <input
+                      type="date"
+                      value={paymentDate}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                </div>
+
+                {/* Payment Mode */}
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">Payment Mode *</label>
                   <select
                     value={selectedPayMode}
                     onChange={(e) => setSelectedPayMode(e.target.value)}
-                    className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-foreground outline-none focus:border-primary transition-colors"
+                    className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary transition-colors"
                   >
                     <option value="Bank Transfer">Bank Transfer</option>
                     <option value="Cash">Cash</option>
                     <option value="Card / POS">Card / POS</option>
+                    <option value="Other">Other</option>
                   </select>
                 </div>
 
-                <div className="flex justify-end gap-3 pt-4 border-t border-border mt-6">
-                  <button onClick={() => setIsPayModalOpen(false)} className="px-4 py-2 text-xs font-bold text-muted-foreground hover:bg-muted rounded-xl transition-colors">Cancel</button>
-                  <button 
-                    onClick={handleConfirmPaymentMode}
-                    className="px-6 py-2 bg-blue-500 text-white text-xs font-bold uppercase tracking-widest rounded-xl hover:shadow-[0_0_15px_rgba(59,130,246,0.3)] transition-all flex items-center gap-2"
+                {selectedPayMode === 'Other' && (
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">
+                      Specify Payment Mode
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Cheque, Online Link, Wallet..."
+                      value={customPayMode}
+                      onChange={(e) => setCustomPayMode(e.target.value)}
+                      className="w-full bg-background border border-border rounded-xl px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                )}
+
+                {/* Reference & Notes */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">
+                      Reference # (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Transfer / POS ref"
+                      value={paymentRef}
+                      onChange={(e) => setPaymentRef(e.target.value)}
+                      className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-1.5">
+                      Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Short note"
+                      value={paymentNotes}
+                      onChange={(e) => setPaymentNotes(e.target.value)}
+                      className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-4 border-t border-border mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setIsPayModalOpen(false)}
+                    className="px-4 py-2 text-xs font-bold text-muted-foreground hover:bg-muted rounded-xl transition-colors cursor-pointer"
                   >
-                    Confirm Payment
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRecordingPayment}
+                    onClick={handleConfirmPaymentMode}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer shadow-md shadow-emerald-600/20"
+                  >
+                    <CheckCircle2 size={14} />
+                    {isRecordingPayment ? 'Saving...' : 'Confirm & Sync to Accounts'}
                   </button>
                 </div>
               </div>

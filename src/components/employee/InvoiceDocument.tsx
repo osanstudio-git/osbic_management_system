@@ -66,6 +66,7 @@ const numberToWords = (amount: number): string => {
 
 export const InvoiceDocument = forwardRef<HTMLDivElement, InvoiceDocumentProps>(({ invoice, isSimple = false }, ref) => {
   const isPaid = invoice.status === 'paid';
+  const isPartiallyPaid = invoice.status === 'partially_paid';
   const isQuotation = invoice.type === 'quotation';
   const themeColor = '#0088cc'; // OSBIC brand blue color
 
@@ -75,6 +76,10 @@ export const InvoiceDocument = forwardRef<HTMLDivElement, InvoiceDocumentProps>(
   const taxAmount = Number(invoice.tax_amount) || 0;
   const discountAmount = Number(invoice.discount_amount) || 0;
   const totalAmount = Number(invoice.total_amount) || (subtotal - discountAmount + taxAmount);
+  const receivedAmount = isPaid
+    ? totalAmount
+    : Math.min(totalAmount, Math.max(0, Number(invoice.metadata?.paid_amount) || 0));
+  const balanceAmount = Math.max(0, totalAmount - receivedAmount);
   const totalQuantity = (isSimple && items.length <= 1) ? (items[0]?.quantity || 1) : items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
   return (
@@ -83,12 +88,24 @@ export const InvoiceDocument = forwardRef<HTMLDivElement, InvoiceDocumentProps>(
       className="bg-white text-gray-900 p-8 sm:p-10 w-full max-w-[210mm] min-h-[297mm] mx-auto shadow-2xl relative overflow-hidden font-sans text-[11px] leading-relaxed box-border print:w-full print:min-h-0 print:h-auto print:shadow-none print:p-6 print:m-0 print:overflow-visible"
     >
       
-      {/* PAID Watermark Sticker */}
-      {isPaid && (
-        <div style={{ position: 'absolute', top: '35%', left: 0, right: 0, display: 'flex', justifyContent: 'center', alignItems: 'center', transform: 'rotate(-12deg)', opacity: 0.12, pointerEvents: 'none', zIndex: 0 }}>
-          <svg width="360" height="150" viewBox="0 0 360 150" style={{ overflow: 'visible' }}>
-            <rect x="8" y="8" width="344" height="134" rx="28" ry="28" fill="none" stroke="#16a34a" strokeWidth="8" />
-            <text x="180" y="75" textAnchor="middle" dominantBaseline="central" fill="#16a34a" fontSize="80" fontWeight="900" fontFamily="system-ui, -apple-system, sans-serif" letterSpacing="6">PAID</text>
+      {/* PAID / PARTIAL PAID Watermark Sticker */}
+      {(isPaid || isPartiallyPaid) && (
+        <div style={{ position: 'absolute', top: '35%', left: 0, right: 0, display: 'flex', justifyContent: 'center', alignItems: 'center', transform: 'rotate(-12deg)', opacity: 0.13, pointerEvents: 'none', zIndex: 0 }}>
+          <svg width="390" height="150" viewBox="0 0 390 150" style={{ overflow: 'visible' }}>
+            <rect x="8" y="8" width="374" height="134" rx="28" ry="28" fill="none" stroke={isPaid ? '#16a34a' : '#d97706'} strokeWidth="8" />
+            <text
+              x="195"
+              y="75"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill={isPaid ? '#16a34a' : '#d97706'}
+              fontSize={isPaid ? '80' : '48'}
+              fontWeight="900"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              letterSpacing="5"
+            >
+              {isPaid ? 'PAID' : 'PARTIAL PAID'}
+            </text>
           </svg>
         </div>
       )}
@@ -239,20 +256,20 @@ export const InvoiceDocument = forwardRef<HTMLDivElement, InvoiceDocumentProps>(
                </tr>
                <tr>
                  <td className="py-2 px-3 align-middle text-gray-600 border-b border-gray-200 font-medium">Received</td>
-                 <td className="py-2 px-3 align-middle border-b border-gray-200 font-mono font-bold text-gray-900">OMR {(isPaid ? totalAmount : 0).toFixed(3)}</td>
+                 <td className="py-2 px-3 align-middle border-b border-gray-200 font-mono font-bold text-gray-900">OMR {receivedAmount.toFixed(3)}</td>
                </tr>
                <tr>
                  <td className="py-2 px-3 align-middle text-gray-600 border-b border-gray-200 font-medium">Balance</td>
-                 <td className={`py-2 px-3 align-middle border-b border-gray-200 font-mono font-bold ${isPaid ? 'text-gray-900' : 'text-rose-600'}`}>
-                   OMR {(isPaid ? 0 : totalAmount).toFixed(3)}
+                 <td className={`py-2 px-3 align-middle border-b border-gray-200 font-mono font-bold ${balanceAmount <= 0 ? 'text-gray-900' : 'text-rose-600'}`}>
+                   OMR {balanceAmount.toFixed(3)}
                  </td>
                </tr>
                <tr>
                  <td className="py-2 px-3 align-middle text-gray-600 border-b border-gray-200 font-medium">
-                   {isPaid ? 'Payment Mode' : 'Payment Terms'}
+                   {(isPaid || isPartiallyPaid) ? 'Payment Mode' : 'Payment Terms'}
                  </td>
                  <td className="py-2 px-3 align-middle border-b border-gray-200 font-bold text-gray-900 text-[10.5px]">
-                   {invoice.terms || (isPaid ? 'Bank Transfer' : 'Payment is due within 10 days.')}
+                   {invoice.terms || ((isPaid || isPartiallyPaid) ? 'Bank Transfer' : 'Payment is due within 10 days.')}
                  </td>
                </tr>
              </tbody>

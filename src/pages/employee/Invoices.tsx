@@ -117,8 +117,16 @@ const EmployeeInvoices = () => {
         </span>
       );
     }
+    if (inv.status === 'partially_paid') {
+      const paidAmt = Number(inv.metadata?.paid_amount) || 0;
+      return (
+        <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider border border-amber-500/30 whitespace-nowrap">
+          <Clock size={11} /> {isRtl ? 'مدفوعة جزئياً' : `Partial (${paidAmt.toFixed(3)})`}
+        </span>
+      );
+    }
     return (
-      <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider border border-amber-500/20 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider border border-rose-500/20 whitespace-nowrap">
         <FileClock size={11} /> {isRtl ? 'غير مدفوعة' : 'Unpaid'}
       </span>
     );
