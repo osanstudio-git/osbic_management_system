@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { 
@@ -21,6 +22,7 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
   onUpdated
 }) => {
   const { profile } = useAuth();
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [clients, setClients] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
@@ -165,24 +167,48 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
       if (jobErr) throw jobErr;
 
       // 2. Cascade update to job_services
+      const { data: existingServices } = await supabase
+        .from('job_services')
+        .select('id')
+        .eq('job_id', job.id);
+
+      const serviceCount = existingServices?.length || 0;
+      const isReassignedOps = Boolean(opsEmployeeId && opsEmployeeId !== job.ops_employee_id);
+
       const serviceUpdate: any = {
-        work_fee: numWorkFee,
-        ministry_fee: numGovFee,
-        total_fee: calculatedTotal,
         client_id: clientId,
         ops_employee_id: opsEmployeeId || null
       };
+
+      // Only overwrite per-service fees when there is a single service row;
+      // multi-service packages keep their individual service fee breakdown intact.
+      if (serviceCount <= 1) {
+        serviceUpdate.work_fee = numWorkFee;
+        serviceUpdate.ministry_fee = numGovFee;
+        serviceUpdate.total_fee = calculatedTotal;
+        if (numGovFee > 0) {
+          serviceUpdate.gov_fee_actual_paid = numGovFee;
+        }
+      }
+
+      if (isReassignedOps && profile?.id) {
+        serviceUpdate.delegated_by = profile.id;
+        serviceUpdate.delegated_at = new Date().toISOString();
+        serviceUpdate.delegation_notes = reason.trim() || 'Reassigned via Edit Task';
+      }
+
       if (job.status === 'completed' && completedIso) {
         serviceUpdate.completed_at = completedIso;
       }
-      if (numGovFee > 0) {
-        serviceUpdate.gov_fee_actual_paid = numGovFee;
-      }
 
-      await supabase
-        .from('job_services')
-        .update(serviceUpdate)
-        .eq('job_id', job.id);
+      if (serviceCount > 0) {
+        const { error: servicesErr } = await supabase
+          .from('job_services')
+          .update(serviceUpdate)
+          .eq('job_id', job.id);
+
+        if (servicesErr) throw servicesErr;
+      }
 
       // Notify ops employee if newly assigned or reassigned
       if (opsEmployeeId && opsEmployeeId !== job.ops_employee_id) {
@@ -234,6 +260,15 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
       } catch (tErr) {
         console.warn('Could not record timeline edit:', tErr);
       }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['job_services', job.id] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['job', job.id] }),
+        queryClient.invalidateQueries({ queryKey: ['my_tasks'] }),
+        queryClient.invalidateQueries({ queryKey: ['employee_jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin_jobs'] }),
+      ]);
 
       toast.success('Task details, financials, and reports updated successfully');
       onClose();

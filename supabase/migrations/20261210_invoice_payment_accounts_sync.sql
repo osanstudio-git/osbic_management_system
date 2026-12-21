@@ -30,7 +30,8 @@ DECLARE
   v_user_id UUID := auth.uid();
   v_profile RECORD;
   v_inv RECORD;
-  v_client RECORD;
+  v_db_client_name TEXT := NULL;
+  v_db_client_phone TEXT := NULL;
   v_prev_paid NUMERIC := 0;
   v_new_paid NUMERIC := 0;
   v_total NUMERIC := 0;
@@ -94,16 +95,18 @@ BEGIN
 
   -- Resolve client display details
   IF v_inv.client_id IS NOT NULL THEN
-    SELECT full_name, phone INTO v_client FROM public.profiles WHERE id = v_inv.client_id;
+    SELECT full_name, phone INTO v_db_client_name, v_db_client_phone
+    FROM public.profiles
+    WHERE id = v_inv.client_id;
   END IF;
   v_client_name := COALESCE(
     NULLIF(v_inv.metadata->>'custom_client_name', ''),
-    v_client.full_name,
+    v_db_client_name,
     'Invoice Client'
   );
   v_client_phone := COALESCE(
     NULLIF(v_inv.metadata->>'custom_client_phone', ''),
-    v_client.phone
+    v_db_client_phone
   );
 
   -- Append payment history entry into invoice metadata
