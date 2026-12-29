@@ -29,7 +29,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useAdminClients, useEmployeeClients } from '../../hooks/admin/useAdminClients';
 import { useAdminJobs, useEmployeeJobs } from '../../hooks/shared/useJobs';
 import { useAdminEmployees } from '../../hooks/admin/useAdminEmployees';
-import { QuotationDocument } from '../../components/employee/QuotationDocument';
+import {
+  QuotationDocument,
+  DEFAULT_IMPORTANT_NOTES,
+  type PaymentMilestone,
+} from '../../components/employee/QuotationDocument';
 import { useLeads, useAdminLeads } from '../../hooks/shared/useLeads';
 import { useAdminServices } from '../../hooks/admin/useAdminServices';
 import { supabase } from '../../lib/supabase';
@@ -2732,132 +2736,340 @@ const QuotationBuilder = () => {
                       value={formData.metadata?.paymentScheduleType || '50_50'}
                       onChange={e => {
                         const val = e.target.value;
-                        let adv = 50;
-                        let bal = 50;
-                        let advM = 'Upon signing the quotation';
-                        let balM = 'Upon approval of clearance';
+                        const existingMilestones: PaymentMilestone[] = Array.isArray(formData.metadata?.paymentMilestones)
+                          ? formData.metadata.paymentMilestones
+                          : [];
 
                         if (val === 'full_advance') {
-                          adv = 100;
-                          bal = 0;
+                          setFormData({
+                            ...formData,
+                            metadata: {
+                              ...formData.metadata,
+                              paymentScheduleType: val,
+                              advancePercentage: 100,
+                              balancePercentage: 0,
+                              advanceMilestone: formData.metadata?.advanceMilestone || 'Upon signing the quotation',
+                            }
+                          });
                         } else if (val === '50_50') {
-                          adv = 50;
-                          bal = 50;
-                        } else { // custom
-                          adv = formData.metadata?.advancePercentage !== undefined ? formData.metadata.advancePercentage : 50;
-                          bal = formData.metadata?.balancePercentage !== undefined ? formData.metadata.balancePercentage : 50;
-                          advM = formData.metadata?.advanceMilestone || 'Upon signing the quotation';
-                          balM = formData.metadata?.balanceMilestone || 'Upon approval of clearance';
+                          setFormData({
+                            ...formData,
+                            metadata: {
+                              ...formData.metadata,
+                              paymentScheduleType: val,
+                              advancePercentage: 50,
+                              balancePercentage: 50,
+                              advanceMilestone: 'Upon signing the quotation',
+                              balanceMilestone: 'Upon approval of clearance',
+                            }
+                          });
+                        } else {
+                          const seeded: PaymentMilestone[] = existingMilestones.length > 0
+                            ? existingMilestones
+                            : [
+                                {
+                                  id: `ms_${Date.now()}_1`,
+                                  label: '1st Payment',
+                                  description: formData.metadata?.advanceMilestone || 'Upon signing the quotation',
+                                  mode: 'percent',
+                                  value: String(formData.metadata?.advancePercentage ?? 50),
+                                },
+                                {
+                                  id: `ms_${Date.now()}_2`,
+                                  label: '2nd Payment',
+                                  description: formData.metadata?.balanceMilestone || 'Upon approval of clearance',
+                                  mode: 'percent',
+                                  value: String(formData.metadata?.balancePercentage ?? 50),
+                                },
+                              ];
+                          setFormData({
+                            ...formData,
+                            metadata: {
+                              ...formData.metadata,
+                              paymentScheduleType: 'custom',
+                              paymentMilestones: seeded,
+                            }
+                          });
                         }
-
-                        setFormData({
-                          ...formData,
-                          metadata: {
-                            ...formData.metadata,
-                            paymentScheduleType: val,
-                            advancePercentage: adv,
-                            balancePercentage: bal,
-                            advanceMilestone: advM,
-                            balanceMilestone: balM
-                          }
-                        });
                       }}
                       className="w-full bg-muted/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:border-primary outline-none transition-all"
                     >
                       <option value="50_50">50/50 Split (Default)</option>
                       <option value="full_advance">100% Advance Payment</option>
-                      <option value="custom">Custom Split & Milestones</option>
+                      <option value="custom">Custom Split & Milestones (2, 3, 4+ Payments)</option>
                     </select>
                   </div>
 
-                  {/* Show percentage configurations for custom mode */}
-                  {(formData.metadata?.paymentScheduleType === 'custom') && (
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Advance %</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={formData.metadata?.advancePercentage !== undefined ? formData.metadata.advancePercentage : 50}
-                          onChange={e => {
-                            const adv = Math.min(100, Math.max(0, parseInt(e.target.value) || 0));
-                            const bal = 100 - adv;
-                            setFormData({
-                              ...formData,
-                              metadata: {
-                                ...formData.metadata,
-                                advancePercentage: adv,
-                                balancePercentage: bal
-                              }
-                            });
-                          }}
-                          className="w-full bg-muted/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:border-primary outline-none transition-all font-mono"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Balance %</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={formData.metadata?.balancePercentage !== undefined ? formData.metadata.balancePercentage : 50}
-                          onChange={e => {
-                            const bal = Math.min(100, Math.max(0, parseInt(e.target.value) || 0));
-                            const adv = 100 - bal;
-                            setFormData({
-                              ...formData,
-                              metadata: {
-                                ...formData.metadata,
-                                advancePercentage: adv,
-                                balancePercentage: bal
-                              }
-                            });
-                          }}
-                          className="w-full bg-muted/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:border-primary outline-none transition-all font-mono"
-                        />
-                      </div>
+                  {/* Single milestone note for 100% advance */}
+                  {formData.metadata?.paymentScheduleType === 'full_advance' && (
+                    <div className="space-y-2 bg-muted/10 p-4 rounded-xl border border-border/40">
+                      <label className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest block">Advance Milestone</label>
+                      <input
+                        type="text"
+                        value={formData.metadata?.advanceMilestone || 'Upon signing the quotation'}
+                        onChange={e => setFormData({
+                          ...formData,
+                          metadata: {
+                            ...formData.metadata,
+                            advanceMilestone: e.target.value
+                          }
+                        })}
+                        className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:border-primary outline-none transition-all"
+                      />
                     </div>
                   )}
 
-                  {/* Milestone description fields */}
-                  {(formData.metadata?.paymentScheduleType === 'custom' || formData.metadata?.paymentScheduleType === 'full_advance') && (
-                    <div className="space-y-3 bg-muted/10 p-4 rounded-xl border border-border/40">
-                      <div className="space-y-1">
-                        <label className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest block">Advance Milestone</label>
-                        <input
-                          type="text"
-                          value={formData.metadata?.advanceMilestone || 'Upon signing the quotation'}
-                          onChange={e => setFormData({
-                            ...formData,
-                            metadata: {
-                              ...formData.metadata,
-                              advanceMilestone: e.target.value
+                  {/* Dynamic Multi-Milestone Editor (2, 3, 4+ stages with %, Fixed Amount, or Custom Text) */}
+                  {(formData.metadata?.paymentScheduleType === 'custom' || formData.metadata?.paymentScheduleType === 'multi') && (() => {
+                    const milestones: PaymentMilestone[] = Array.isArray(formData.metadata?.paymentMilestones) && formData.metadata.paymentMilestones.length > 0
+                      ? formData.metadata.paymentMilestones
+                      : [
+                          {
+                            id: 'ms_default_1',
+                            label: '1st Payment',
+                            description: formData.metadata?.advanceMilestone || 'Upon signing the quotation',
+                            mode: 'percent',
+                            value: String(formData.metadata?.advancePercentage ?? 50),
+                          },
+                          {
+                            id: 'ms_default_2',
+                            label: '2nd Payment',
+                            description: formData.metadata?.balanceMilestone || 'Upon approval of clearance',
+                            mode: 'percent',
+                            value: String(formData.metadata?.balancePercentage ?? 50),
+                          },
+                        ];
+
+                    const updateMilestones = (next: PaymentMilestone[]) => {
+                      setFormData({
+                        ...formData,
+                        metadata: {
+                          ...formData.metadata,
+                          paymentScheduleType: 'custom',
+                          paymentMilestones: next,
+                        }
+                      });
+                    };
+
+                    const totalPct = milestones
+                      .filter((m) => m.mode === 'percent')
+                      .reduce((sum, m) => sum + (parseFloat(m.value || '0') || 0), 0);
+                    const totalFixed = milestones
+                      .filter((m) => m.mode === 'amount')
+                      .reduce((sum, m) => sum + (parseFloat(m.value || '0') || 0), 0);
+                    const hasPercent = milestones.some((m) => m.mode === 'percent');
+                    const hasAmount = milestones.some((m) => m.mode === 'amount');
+                    const hasText = milestones.some((m) => m.mode === 'text');
+                    const qTotal = Number(formData.total_amount) || 0;
+                    const currCode = formData.currency || 'OMR';
+
+                    return (
+                      <div className="space-y-3 bg-muted/10 p-4 rounded-xl border border-border/50">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                            Payment Stages ({milestones.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateMilestones([
+                                ...milestones,
+                                {
+                                  id: `ms_${Date.now()}_${milestones.length + 1}`,
+                                  label: `Payment ${milestones.length + 1}`,
+                                  description: '',
+                                  mode: 'percent',
+                                  value: '0',
+                                },
+                              ])
                             }
-                          })}
-                          className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:border-primary outline-none transition-all"
-                        />
-                      </div>
-                      {(formData.metadata?.paymentScheduleType === 'custom') && (
-                        <div className="space-y-1">
-                          <label className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest block">Balance Milestone</label>
-                          <input
-                            type="text"
-                            value={formData.metadata?.balanceMilestone || 'Upon approval of clearance'}
-                            onChange={e => setFormData({
-                              ...formData,
-                              metadata: {
-                                ...formData.metadata,
-                                balanceMilestone: e.target.value
-                              }
-                            })}
-                            className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:border-primary outline-none transition-all"
-                          />
+                            className="px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus size={12} /> Add Payment Stage
+                          </button>
                         </div>
-                      )}
-                    </div>
-                  )}
+
+                        <div className="space-y-2.5">
+                          {milestones.map((ms, idx) => (
+                            <div key={ms.id || idx} className="p-3 rounded-xl bg-background border border-border/80 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <input
+                                  type="text"
+                                  value={ms.label}
+                                  placeholder={`Payment ${idx + 1} (e.g. Advance, Mid-stage, Final)`}
+                                  onChange={(e) => {
+                                    const next = [...milestones];
+                                    next[idx] = { ...ms, label: e.target.value };
+                                    updateMilestones(next);
+                                  }}
+                                  className="flex-1 bg-muted/20 border border-border rounded-lg px-2.5 py-1.5 text-xs font-bold text-foreground outline-none focus:border-primary"
+                                />
+                                {milestones.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateMilestones(milestones.filter((_, i) => i !== idx))}
+                                    className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                    title="Remove payment stage"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+
+                              <input
+                                type="text"
+                                value={ms.description}
+                                placeholder="When due (e.g. Upon signing, Before visa stamping, On delivery)"
+                                onChange={(e) => {
+                                  const next = [...milestones];
+                                  next[idx] = { ...ms, description: e.target.value };
+                                  updateMilestones(next);
+                                }}
+                                className="w-full bg-muted/20 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                              />
+
+                              <div className="grid grid-cols-5 gap-2">
+                                <select
+                                  value={ms.mode}
+                                  onChange={(e) => {
+                                    const next = [...milestones];
+                                    next[idx] = {
+                                      ...ms,
+                                      mode: e.target.value as PaymentMilestone['mode'],
+                                      value: e.target.value === 'text' ? 'As per actual voucher' : '',
+                                    };
+                                    updateMilestones(next);
+                                  }}
+                                  className="col-span-2 bg-muted/20 border border-border rounded-lg px-2 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                                >
+                                  <option value="percent">% Percentage</option>
+                                  <option value="amount">Fixed Amount ({currCode})</option>
+                                  <option value="text">Custom Text / As Per Actual</option>
+                                </select>
+                                <input
+                                  type={ms.mode === 'text' ? 'text' : 'number'}
+                                  step={ms.mode === 'amount' ? '0.001' : '1'}
+                                  min={ms.mode === 'text' ? undefined : '0'}
+                                  value={ms.value}
+                                  placeholder={
+                                    ms.mode === 'percent'
+                                      ? 'e.g. 40'
+                                      : ms.mode === 'amount'
+                                      ? `e.g. 300.000`
+                                      : 'e.g. As per ministry voucher'
+                                  }
+                                  onChange={(e) => {
+                                    const next = [...milestones];
+                                    next[idx] = { ...ms, value: e.target.value };
+                                    updateMilestones(next);
+                                  }}
+                                  className="col-span-3 bg-muted/20 border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-foreground outline-none focus:border-primary"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Live Total Check */}
+                        {!hasText && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40 text-[11px]">
+                            {hasPercent && !hasAmount && (
+                              <span className={Math.abs(totalPct - 100) < 0.01 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                                Total Percentage: {totalPct.toFixed(1).replace(/\.0$/, '')}% {Math.abs(totalPct - 100) < 0.01 ? '✓' : '(should equal 100%)'}
+                              </span>
+                            )}
+                            {hasAmount && !hasPercent && (
+                              <span className={Math.abs(totalFixed - qTotal) < 0.01 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                                Total Fixed: {currCode} {totalFixed.toFixed(3)} / {currCode} {qTotal.toFixed(3)}
+                              </span>
+                            )}
+                            {hasPercent && hasAmount && (
+                              <span className="text-muted-foreground font-semibold">
+                                Mixed: {totalPct}% + {currCode} {totalFixed.toFixed(3)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
+
+                {/* Editable Important Notes */}
+                {(() => {
+                  const importantNotes: string[] = Array.isArray(formData.metadata?.importantNotes)
+                    ? formData.metadata.importantNotes
+                    : DEFAULT_IMPORTANT_NOTES;
+
+                  const updateNotes = (next: string[]) => {
+                    setFormData({
+                      ...formData,
+                      metadata: {
+                        ...formData.metadata,
+                        importantNotes: next,
+                      }
+                    });
+                  };
+
+                  return (
+                    <div className="space-y-3 border-t border-border pt-6">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                          <FileText size={16} /> Important Notes (Shown on PDF)
+                        </h3>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => updateNotes([...DEFAULT_IMPORTANT_NOTES])}
+                            className="px-2.5 py-1 rounded-lg bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                            title="Restore default OSBIC notes"
+                          >
+                            <RotateCcw size={11} /> Reset Default
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateNotes([...importantNotes, ''])}
+                            className="px-2.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus size={12} /> Add Note
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        {importantNotes.map((note, idx) => (
+                          <div key={idx} className="flex items-start gap-2">
+                            <span className="text-muted-foreground font-bold text-xs pt-2">•</span>
+                            <textarea
+                              rows={2}
+                              value={note}
+                              placeholder="Enter important note bullet..."
+                              onChange={(e) => {
+                                const next = [...importantNotes];
+                                next[idx] = e.target.value;
+                                updateNotes(next);
+                              }}
+                              className="flex-1 bg-muted/30 border border-border rounded-xl px-3 py-2 text-xs text-foreground outline-none focus:border-primary resize-y"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => updateNotes(importantNotes.filter((_, i) => i !== idx))}
+                              className="p-2 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                              title="Delete note"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        ))}
+                        {importantNotes.length === 0 && (
+                          <p className="text-[11px] text-muted-foreground italic">
+                            No important notes will be shown on this quotation. Click <strong>Add Note</strong> or <strong>Reset Default</strong> to add notes.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-2 border-t border-border pt-6">
                   <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Remarks / Notes</label>

@@ -4,6 +4,21 @@ import { useAuth } from '../../contexts/AuthContext';
 import { getCurrencyConfig } from '../../hooks/shared/useCurrencyRates';
 import { B2BPartnershipProposalDocument } from './B2BPartnershipProposalDocument';
 
+export interface PaymentMilestone {
+  id: string;
+  label: string;
+  description: string;
+  mode: 'percent' | 'amount' | 'text';
+  value: string; // percentage (e.g. "40"), fixed amount (e.g. "300.000"), or custom text (e.g. "As per actual voucher")
+}
+
+export const DEFAULT_IMPORTANT_NOTES: string[] = [
+  'All government fees are subject to change without prior notice.',
+  'All external approval fees shall be paid by the client as per voucher issued.',
+  'Industrial activity fees will be charged based on the specific activity selected.',
+  'This quotation is issued based on a general business activity. The final price may be subject to change depending on the specific activity. Any variation in cost will be communicated before proceeding.',
+];
+
 interface QuotationDocumentProps {
   invoice: Invoice;
   isSimple?: boolean;
@@ -306,6 +321,46 @@ export const QuotationDocument = forwardRef<HTMLDivElement, QuotationDocumentPro
           const balPercent = invoice.metadata?.balancePercentage !== undefined ? invoice.metadata.balancePercentage : 50;
           const advMilestone = invoice.metadata?.advanceMilestone || 'Upon signing the quotation';
           const balMilestone = invoice.metadata?.balanceMilestone || 'Upon approval of clearance';
+          const customMilestones: PaymentMilestone[] = Array.isArray(invoice.metadata?.paymentMilestones)
+            ? invoice.metadata.paymentMilestones
+            : [];
+          const qTotal = Number(invoice.total_amount) || 0;
+          const currCode = invoice.currency || 'OMR';
+          const currCfg = getCurrencyConfig(currCode);
+          const decimals = currCfg.decimals ?? 3;
+
+          if ((scheduleType === 'multi' || scheduleType === 'custom') && customMilestones.length > 0) {
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 px-2 text-[10px]">
+                {customMilestones.map((m, idx) => {
+                  const numVal = parseFloat(m.value || '0') || 0;
+                  let amountDisplay = '';
+                  if (m.mode === 'percent') {
+                    const calcAmt = qTotal > 0 ? (qTotal * numVal) / 100 : 0;
+                    amountDisplay = qTotal > 0
+                      ? `${numVal}% (${currCode} ${calcAmt.toFixed(decimals)})`
+                      : `${numVal}%`;
+                  } else if (m.mode === 'amount') {
+                    amountDisplay = `${currCode} ${numVal.toFixed(decimals)}`;
+                  } else {
+                    amountDisplay = m.value || 'As per actual';
+                  }
+
+                  return (
+                    <div key={m.id || idx} className="border-l-2 pl-2.5 py-0.5" style={{ borderColor: themeColor }}>
+                      <p className="font-bold text-gray-800 uppercase tracking-widest text-[9px] mb-0.5">
+                        {m.label || `Payment ${idx + 1}`}
+                      </p>
+                      <p className="text-gray-600">
+                        {m.description ? `${m.description}: ` : ''}
+                        <span className="font-bold text-gray-900">{amountDisplay}</span>
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
 
           if (scheduleType === 'full_advance' || advPercent === 100) {
             return (
@@ -334,17 +389,24 @@ export const QuotationDocument = forwardRef<HTMLDivElement, QuotationDocumentPro
       </div>
 
       {/* Important Notes */}
-      <div className="mb-6">
-        <div className="py-1 px-3 mb-2 font-bold text-white uppercase tracking-widest text-[10px]" style={{ backgroundColor: themeColor }}>
-          Important Notes
-        </div>
-        <ul className="list-disc pl-6 space-y-1 text-gray-800 text-[10px] font-medium">
-          <li>All government fees are subject to change without prior notice.</li>
-          <li>All external approval fees shall be paid by the client as per voucher issued.</li>
-          <li>Industrial activity fees will be charged based on the specific activity selected.</li>
-          <li>This quotation is issued based on a general business activity. The final price may be subject to change depending on the specific activity. Any variation in cost will be communicated before proceeding.</li>
-        </ul>
-      </div>
+      {(() => {
+        const notesList: string[] = Array.isArray(invoice.metadata?.importantNotes)
+          ? invoice.metadata.importantNotes.filter((n: any) => typeof n === 'string' && n.trim().length > 0)
+          : DEFAULT_IMPORTANT_NOTES;
+        if (notesList.length === 0) return null;
+        return (
+          <div className="mb-6">
+            <div className="py-1 px-3 mb-2 font-bold text-white uppercase tracking-widest text-[10px]" style={{ backgroundColor: themeColor }}>
+              Important Notes
+            </div>
+            <ul className="list-disc pl-6 space-y-1 text-gray-800 text-[10px] font-medium">
+              {notesList.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
 
       {/* Footer */}
       <div className="absolute bottom-10 left-10 right-10 flex justify-between text-[8px] text-[#0088cc]/60 font-bold tracking-wider">

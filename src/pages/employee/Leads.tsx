@@ -101,6 +101,19 @@ export default function EmployeeLeads() {
     }
   }, [searchParams, setSearchParams]);
 
+  // Auto-open Lead Detail Drawer when navigated via notification (?leadId=...)
+  useEffect(() => {
+    const targetLeadId = searchParams.get('leadId');
+    if (!targetLeadId || !leads || leads.length === 0) return;
+    const match = leads.find((l) => l.id === targetLeadId);
+    if (match) {
+      setSelectedLead(match);
+      const newParams = new URLSearchParams(searchParams);
+      newParams.delete('leadId');
+      setSearchParams(newParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams, leads]);
+
   // Living Deal Row Grid is the primary/default view
   const [viewMode, setViewMode] = useState<'living' | 'grid' | 'list'>('living');
   const [showFilters, setShowFilters] = useState(false);

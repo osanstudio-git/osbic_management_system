@@ -33,7 +33,7 @@ BEGIN
     RAISE EXCEPTION 'Authentication required';
   END IF;
 
-  SELECT id, role, is_manager, full_name, can_manage_leads
+  SELECT id, role, is_manager, full_name, can_assign_leads
   INTO v_caller
   FROM public.profiles
   WHERE id = v_caller_id;
@@ -41,7 +41,7 @@ BEGIN
   IF NOT FOUND OR NOT (
     v_caller.role = 'admin'
     OR v_caller.is_manager = true
-    OR COALESCE(v_caller.can_manage_leads, false) = true
+    OR COALESCE(v_caller.can_assign_leads, false) = true
   ) THEN
     RAISE EXCEPTION 'Only admins, managers, or lead coordinators can reassign leads';
   END IF;
@@ -82,24 +82,24 @@ BEGIN
 
   -- 2. Transfer OPEN / UNACCEPTED quotations linked to this lead
   --    Leaves any already accepted/paid/cancelled quotes with the original employee
-  UPDATE public.invoices
+  UPDATE public.invoices AS inv
   SET
     employee_id = p_to_employee_id,
-    metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+    metadata = COALESCE(inv.metadata, '{}'::jsonb) || jsonb_build_object(
       'prepared_by_employee_id', p_to_employee_id,
       'prepared_by', COALESCE(v_target.full_name, 'OSBIC TEAM'),
       'handed_over_from', v_from_employee_id,
       'handed_over_at', now()
     ),
     updated_at = now()
-  WHERE lead_id = p_lead_id
-    AND type = 'quotation'
-    AND status NOT IN ('accepted', 'paid', 'cancelled')
-    AND job_id IS NULL;
+  WHERE inv.lead_id = p_lead_id
+    AND inv.type = 'quotation'
+    AND inv.status NOT IN ('accepted', 'paid', 'cancelled')
+    AND inv.job_id IS NULL;
 
   GET DIAGNOSTICS v_q_count = ROW_COUNT;
 
-  -- 3. Notify the new employee if newly assigned or reassigned
+  -- 3. Notify the new employee if newly assigned or reassigned (with direct link to the lead)
   IF v_from_employee_id IS DISTINCT FROM p_to_employee_id THEN
     INSERT INTO public.notifications (
       recipient_id,
@@ -108,7 +108,8 @@ BEGIN
       title_en,
       title_ar,
       body_en,
-      body_ar
+      body_ar,
+      action_url
     ) VALUES (
       p_to_employee_id,
       v_caller_id,
@@ -122,7 +123,8 @@ BEGIN
         CASE WHEN NULLIF(btrim(COALESCE(p_reason, '')), '') IS NOT NULL THEN ' Note: ' || btrim(p_reason) ELSE '' END,
       'قام ' || COALESCE(v_caller.full_name, 'المدير') || ' بتسليم العميل المحتمل ' ||
         COALESCE(v_lead.contact_name, v_lead.lead_code, '') || ' إليك مع كامل السجل' ||
-        CASE WHEN v_q_count > 0 THEN ' و ' || v_q_count || ' عرض سعر مفتوح.' ELSE '.' END
+        CASE WHEN v_q_count > 0 THEN ' و ' || v_q_count || ' عرض سعر مفتوح.' ELSE '.' END,
+      '/employee/leads?leadId=' || p_lead_id::text
     );
   END IF;
 
