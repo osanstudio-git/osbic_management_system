@@ -390,36 +390,32 @@ export default function LeadDistributionHubModal({
     );
   }, [allLeads]);
 
-  // Handle Assigning / Reassigning a Lead
+  // Handle Assigning / Reassigning a Lead (transfers history + open quotes + notification)
   const handleAssignLead = async (leadId: string, targetEmployeeId: string) => {
     setAssigningLeadId(leadId);
     try {
       const targetEmp = salesEmployees.find(e => e.id === targetEmployeeId);
-      const currentLead = allLeads.find(l => l.id === leadId);
-
-      const { error } = await supabase
-        .from('leads')
-        .update({
-          assigned_to: targetEmployeeId,
-          assigned_by: profile?.id,
-          is_reassigned: Boolean(currentLead?.assigned_to && currentLead.assigned_to !== targetEmployeeId),
-          reassigned_from_id: currentLead?.assigned_to || null,
-          date_reassigned: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', leadId);
+      const { data, error } = await (supabase.rpc as any)('handover_lead_to_employee', {
+        p_lead_id: leadId,
+        p_to_employee_id: targetEmployeeId,
+        p_reason: null,
+      });
 
       if (error) throw error;
+      const result = Array.isArray(data) ? data[0] : data;
+      const quoteCount = Number(result?.transferred_quotes || 0);
 
       await refetchLeads();
       queryClient.invalidateQueries({ queryKey: ['leads'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'leads'] });
+      queryClient.invalidateQueries({ queryKey: ['lead_quotations', leadId] });
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['sales_team_reports'] });
 
       toast.success(
         isRtl
-          ? `تم تعيين العميل إلى ${targetEmp?.full_name || 'الموظف'}`
-          : `Lead assigned to ${targetEmp?.full_name || 'Sales Rep'}`
+          ? `تم تسليم العميل إلى ${targetEmp?.full_name || 'الموظف'}${quoteCount > 0 ? ` مع ${quoteCount} عرض سعر` : ''}`
+          : `Lead handed over to ${targetEmp?.full_name || 'Sales Rep'}${quoteCount > 0 ? ` (+${quoteCount} open quote${quoteCount === 1 ? '' : 's'})` : ''}`
       );
     } catch (err: any) {
       console.error('Assign lead error:', err);

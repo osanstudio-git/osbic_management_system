@@ -94,8 +94,13 @@ export default function AdminLeads() {
     if (!employeeId) return;
     setReassigningLeadId(leadId);
     try {
-      await reassignLeadMutation.mutateAsync({ leadId, employeeId });
-      toast.success('Lead reassigned successfully!');
+      const result = await reassignLeadMutation.mutateAsync({ leadId, employeeId });
+      const quoteCount = Number(result?.transferred_quotes || 0);
+      toast.success(
+        quoteCount > 0
+          ? `Lead handed over with ${quoteCount} open quotation${quoteCount === 1 ? '' : 's'}!`
+          : 'Lead handed over successfully!'
+      );
     } catch (err: any) {
       toast.error(err.message || 'Reassignment failed');
     } finally {

@@ -587,21 +587,28 @@ export const useAdminLeads = (branchIdFilter?: string | null) => {
 
   const useReassignLead = () => {
     return useMutation({
-      mutationFn: async ({ leadId, employeeId }: { leadId: string; employeeId: string }) => {
-        const { data, error } = await supabase
-          .from('leads')
-          .update({ assigned_to: employeeId, updated_at: new Date().toISOString() })
-          .eq('id', leadId)
-          .select()
-          .single();
+      mutationFn: async ({ leadId, employeeId, reason }: { leadId: string; employeeId: string; reason?: string }) => {
+        const { data, error } = await (supabase.rpc as any)('handover_lead_to_employee', {
+          p_lead_id: leadId,
+          p_to_employee_id: employeeId,
+          p_reason: reason || null,
+        });
 
         if (error) throw error;
-        return data;
+        const row = Array.isArray(data) ? data[0] : data;
+        return {
+          id: leadId,
+          transferred_quotes: Number(row?.transferred_quotes || 0),
+          to_employee_id: employeeId,
+        };
       },
       onSuccess: (data) => {
         queryClient.invalidateQueries({ queryKey: ['admin', 'leads'] });
         queryClient.invalidateQueries({ queryKey: ['leads'] });
         queryClient.invalidateQueries({ queryKey: ['lead', data.id] });
+        queryClient.invalidateQueries({ queryKey: ['lead_quotations', data.id] });
+        queryClient.invalidateQueries({ queryKey: ['invoices'] });
+        queryClient.invalidateQueries({ queryKey: ['sales_team_reports'] });
         queryClient.invalidateQueries({ queryKey: ['admin', 'employee'] });
       }
     });
