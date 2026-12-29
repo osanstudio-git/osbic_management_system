@@ -23,6 +23,8 @@ export interface Client {
   avatar_url?: string | null;
   total_ministry_spent?: number;
   created_by?: string;
+  assigned_employee_id?: string | null;
+  branch_id?: string | null;
   jobs?: any[];
 }
 
@@ -92,10 +94,10 @@ export const useEmployeeClients = (employeeId?: string, enabled: boolean = true)
         .order('created_at', { ascending: false });
 
       if (linkedClientIds.length > 0) {
-        // "created_by me" OR "linked via a job"
-        query = query.or(`created_by.eq.${employeeId},id.in.(${linkedClientIds.join(',')})`);
+        // "created_by me" OR "assigned_employee_id = me" OR "linked via a job"
+        query = query.or(`created_by.eq.${employeeId},assigned_employee_id.eq.${employeeId},id.in.(${linkedClientIds.join(',')})`);
       } else {
-        query = query.eq('created_by', employeeId);
+        query = query.or(`created_by.eq.${employeeId},assigned_employee_id.eq.${employeeId}`);
       }
 
       const { data, error } = await query;
@@ -176,8 +178,21 @@ export const useAdminClient = (id?: string) => {
         return sum + advance + remaining;
       }, 0) || 0;
       
-      // 3. Find latest assigned employee
+      // 3. Resolve primary assigned employee (dedicated owner > latest job)
       const latestJob = jobs && jobs.length > 0 ? jobs[0] : null;
+      let ownerId: string | null = profile.assigned_employee_id || latestJob?.employee_id || null;
+      let ownerName: string = latestJob?.employee?.full_name || 'No Assignment';
+
+      if (profile.assigned_employee_id) {
+        const { data: ownerProf } = await db
+          .from('profiles')
+          .select('full_name')
+          .eq('id', profile.assigned_employee_id)
+          .maybeSingle();
+        if (ownerProf?.full_name) {
+          ownerName = ownerProf.full_name;
+        }
+      }
 
       return {
         id: profile.id,
@@ -190,12 +205,13 @@ export const useAdminClient = (id?: string) => {
         status: profile.is_active ? 'active' : 'archived',
         created_at: profile.created_at ?? new Date().toISOString(),
         created_by: profile.created_by,
+        branch_id: profile.branch_id ?? null,
         avatar_url: profile.avatar_url,
         active_jobs: activeJobsCount,
         total_paid: totalAmountPaid,
         total_ministry_spent: totalMinistrySpent,
-        assigned_employee_name: latestJob?.employee?.full_name || 'No Assignment',
-        assigned_employee_id: latestJob?.employee_id,
+        assigned_employee_name: ownerName,
+        assigned_employee_id: ownerId || undefined,
         jobs: jobs || []
       };
     },

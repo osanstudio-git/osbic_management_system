@@ -4,11 +4,14 @@ import { motion } from 'framer-motion';
 import { 
   ChevronLeft, Edit3, Key, Mail, Phone, Calendar, 
   Clock, CheckCircle, DollarSign,
-  FileText, MessageSquare
+  FileText, MessageSquare, ArrowRightLeft
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '../../lib/supabase';
 import { useAdminClient } from '../../hooks/admin/useAdminClients';
 import ClientTimeline from '../../components/clients/ClientTimeline';
 import CreateJobModal from '../../components/jobs/CreateJobModal';
+import { ClientHandoverModal } from '../../components/admin/ClientHandoverModal';
 import Skeleton from '../../components/ui/Skeleton';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -20,8 +23,33 @@ function cn(...inputs: ClassValue[]) {
 const ClientDetail = () => {
   const { id } = useParams<{ id: string }>();
   const { data: client, isLoading } = useAdminClient(id);
-  const [activeTab, setActiveTab] = useState<'active' | 'completed' | 'documents' | 'payments' | 'messages'>('active');
+  const [activeTab, setActiveTab] = useState<'active' | 'completed' | 'documents' | 'payments' | 'messages' | 'handovers'>('active');
   const [isCreateJobOpen, setIsCreateJobOpen] = useState(false);
+  const [isHandoverOpen, setIsHandoverOpen] = useState(false);
+
+  const { data: handoverHistory = [] } = useQuery({
+    queryKey: ['client_handovers', id],
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const { data, error } = await (supabase.from('client_handovers') as any)
+        .select(`
+          id,
+          reason,
+          transferred_quotes,
+          transferred_invoices,
+          transferred_leads,
+          transferred_jobs,
+          created_at,
+          from_emp:profiles!from_employee_id(full_name),
+          to_emp:profiles!to_employee_id(full_name),
+          actor:profiles!handed_over_by(full_name)
+        `)
+        .eq('client_id', id)
+        .order('created_at', { ascending: false });
+      if (error) return [];
+      return data || [];
+    },
+  });
 
   if (isLoading) {
     return (
@@ -40,6 +68,7 @@ const ClientDetail = () => {
     { id: 'documents', label: 'Documents', icon: FileText },
     { id: 'payments', label: 'Payments', icon: DollarSign },
     { id: 'messages', label: 'Messages', icon: MessageSquare },
+    { id: 'handovers', label: 'Handover Log', icon: ArrowRightLeft, count: handoverHistory.length },
   ];
 
   return (
@@ -113,9 +142,15 @@ const ClientDetail = () => {
                 <div className="flex flex-wrap items-center gap-3 sm:justify-end">
                   <button 
                     onClick={() => setIsCreateJobOpen(true)}
-                    className="p-2 sm:px-6 sm:py-2.5 rounded-xl bg-primary text-[#0A0F1E] font-bold hover:bg-accent/90 transition-all active:scale-95 flex items-center gap-2 text-sm shadow-[0_0_20px_rgba(212,175,55,0.2)]"
+                    className="p-2 sm:px-6 sm:py-2.5 rounded-xl bg-primary text-[#0A0F1E] font-bold hover:bg-accent/90 transition-all active:scale-95 flex items-center gap-2 text-sm shadow-[0_0_20px_rgba(212,175,55,0.2)] cursor-pointer"
                   >
                     <DollarSign size={16} /> Start New Job
+                  </button>
+                  <button
+                    onClick={() => setIsHandoverOpen(true)}
+                    className="p-2 sm:px-4 sm:py-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 font-bold hover:bg-indigo-500/20 transition-colors flex items-center gap-2 text-sm cursor-pointer"
+                  >
+                    <ArrowRightLeft size={16} /> <span className="hidden sm:inline">Handover Client</span>
                   </button>
                   <button className="p-2 sm:px-4 sm:py-2.5 rounded-xl bg-muted/50 border border-border text-foreground font-medium hover:bg-muted transition-colors flex items-center gap-2 text-sm">
                     <Edit3 size={16} /> <span className="hidden sm:inline">Edit</span>
@@ -294,12 +329,72 @@ const ClientDetail = () => {
             </div>
           </div>
         )}
+
+        {activeTab === 'handovers' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-lg font-syne font-bold text-foreground">Client Handover History</h3>
+              <button
+                onClick={() => setIsHandoverOpen(true)}
+                className="px-4 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 text-xs font-bold hover:bg-indigo-500/20 flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowRightLeft size={14} /> Handover Now
+              </button>
+            </div>
+
+            {handoverHistory.length === 0 ? (
+              <div className="text-center py-16 text-muted-foreground/70 bg-black/20 rounded-[32px] border border-border border-dashed">
+                <ArrowRightLeft size={40} className="mx-auto mb-3 opacity-25" />
+                <p className="text-sm font-medium">No handovers recorded for this client yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {handoverHistory.map((h: any) => (
+                  <div key={h.id} className="p-4 rounded-2xl bg-card border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-foreground flex items-center gap-2 flex-wrap">
+                        <span className="text-muted-foreground">{h.from_emp?.full_name || 'Unassigned'}</span>
+                        <ArrowRightLeft size={13} className="text-primary" />
+                        <span className="text-primary">{h.to_emp?.full_name || 'Employee'}</span>
+                      </div>
+                      {h.reason && (
+                        <p className="text-xs text-muted-foreground">Reason: {h.reason}</p>
+                      )}
+                      <div className="flex flex-wrap gap-2 pt-1 text-[10px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-muted text-foreground">Quotes: {h.transferred_quotes}</span>
+                        <span className="px-2 py-0.5 rounded bg-muted text-foreground">Invoices: {h.transferred_invoices}</span>
+                        <span className="px-2 py-0.5 rounded bg-muted text-foreground">Leads: {h.transferred_leads}</span>
+                        <span className="px-2 py-0.5 rounded bg-muted text-foreground">Active Jobs: {h.transferred_jobs}</span>
+                      </div>
+                    </div>
+                    <div className="text-left sm:text-right text-[11px] text-muted-foreground shrink-0">
+                      <div>{new Date(h.created_at).toLocaleString()}</div>
+                      <div>By: <span className="text-foreground font-semibold">{h.actor?.full_name || 'Admin'}</span></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </motion.div>
 
       <CreateJobModal 
         isOpen={isCreateJobOpen}
         onClose={() => setIsCreateJobOpen(false)}
         preSelectedClientId={client.id}
+      />
+
+      <ClientHandoverModal
+        isOpen={isHandoverOpen}
+        onClose={() => setIsHandoverOpen(false)}
+        client={{
+          id: client.id,
+          full_name: client.full_name,
+          assigned_employee_id: client.assigned_employee_id,
+          assigned_employee_name: client.assigned_employee_name,
+          branch_id: (client as any).branch_id,
+        }}
       />
     </div>
   );
