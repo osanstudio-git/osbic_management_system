@@ -176,7 +176,6 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
       const isReassignedOps = Boolean(opsEmployeeId && opsEmployeeId !== job.ops_employee_id);
 
       const serviceUpdate: any = {
-        client_id: clientId,
         ops_employee_id: opsEmployeeId || null
       };
 
