@@ -33,6 +33,7 @@ import { useAdminEmployees } from '../../hooks/admin/useAdminEmployees';
 import EditEmployeeSlideOver from '../../components/admin/EditEmployeeSlideOver';
 import Finance from '../admin/Finance';
 import AccountsDashboard from './AccountsDashboard';
+import { PaymentLedgerBoard } from '../../components/employee/accounts/PaymentLedgerBoard';
 import WalkinSales from './WalkinSales';
 import OpsCommandCenter from './OpsCommandCenter';
 import SalesTeamReports from './SalesTeamReports';
@@ -41,7 +42,7 @@ import toast from 'react-hot-toast';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-type MasterTab = 'dashboard' | 'finance' | 'daily_sales' | 'sales' | 'sales_reports' | 'ops_command' | 'gov_outflows' | 'team' | 'leaves_attendance' | 'accounts';
+type MasterTab = 'dashboard' | 'finance' | 'daily_sales' | 'sales' | 'sales_reports' | 'ops_command' | 'gov_outflows' | 'payment_ledger' | 'team' | 'leaves_attendance' | 'accounts';
 type TimeframePreset = 'today' | 'week' | 'month' | 'all';
 
 interface HRAdminPortalProps {
@@ -840,6 +841,17 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
             >
               <Building2 size={15} />
               <span>{isRtl ? 'المدفوعات الحكومية والجهات' : 'Gov & Supplier Outflows'}</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('payment_ledger')}
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 ${activeTab === 'payment_ledger'
+                  ? 'bg-primary text-primary-foreground shadow-md shadow-primary/20 font-black'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
+                }`}
+            >
+              <FileSpreadsheet size={15} />
+              <span>{isRtl ? 'دفتر اليومية والمصروفات' : 'Payment Ledger'}</span>
             </button>
 
             <button
@@ -1822,6 +1834,17 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
       )}
 
       {/* ─── TAB 3: TEAM DIRECTORY & COMPLIANCE RADAR ───────────────────────── */}
+      {activeTab === 'payment_ledger' && (
+        <div className="space-y-4">
+          <PaymentLedgerBoard
+            readOnly={true}
+            branchId={selectedBranchId}
+            onBranchChange={setSelectedBranchId}
+            title="Daily Payment Ledger & Expenses (HR Read-Only)"
+          />
+        </div>
+      )}
+
       {activeTab === 'team' && (
         <div className="space-y-4">
           {/* Document Expiry Countdown & Staff Headcount Cards */}
