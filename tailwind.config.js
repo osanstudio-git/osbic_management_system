@@ -61,7 +61,7 @@ export default {
         xl: "24px",
       },
       fontFamily: {
-        syne: ["Syne", "sans-serif"],
+        syne: ["DM Sans", "sans-serif"],
         sans: ["DM Sans", "sans-serif"],
         mono: ["JetBrains Mono", "monospace"],
       },
