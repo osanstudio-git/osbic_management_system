@@ -87,6 +87,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   const [includeAutoSync, setIncludeAutoSync] = useState(true);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isOpeningModalOpen, setIsOpeningModalOpen] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [existingReceiptUrl, setExistingReceiptUrl] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -251,16 +252,41 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   }, [timePreset, selectedYear, dateFrom, dateTo]);
 
   // Combine all rows chronologically & compute exact Running Balance = prev + credit - debit
-  const { openingBalance, visibleRows, totalDebit, totalCredit, closingBalance } = useMemo(() => {
+  // Opening Balance entries act as date-based reset anchors (not summed blindly)
+  const { openingBalance, openingBalanceEntries, visibleRows, totalDebit, totalCredit, closingBalance } = useMemo(() => {
     const combined: Omit<LedgerRow, 'running_balance'>[] = [];
-    let manualOpening = 0;
+    const openingAnchors: Array<{
+      id: string;
+      rawId: string;
+      entry_date: string;
+      created_at: string;
+      branch_id: string | null;
+      branch_name: string;
+      amount: number;
+      remarks: string;
+      payee_name: string;
+      service_label: string;
+      narration: string;
+    }> = [];
 
     // Manual entries
     manualEntries.forEach((e: any) => {
       const kind: LedgerEntryKind = e.entry_kind || (e.entry_type === 'sales' ? 'credit' : 'debit');
       const amt = Number(e.amount) || 0;
       if (kind === 'opening_balance') {
-        manualOpening += amt;
+        openingAnchors.push({
+          id: `op-${e.id}`,
+          rawId: e.id,
+          entry_date: e.entry_date || format(new Date(e.created_at), 'yyyy-MM-dd'),
+          created_at: e.created_at || '',
+          branch_id: e.branch_id || null,
+          branch_name: e.branch?.name || 'All / Main',
+          amount: amt,
+          remarks: e.remarks || '',
+          payee_name: e.payee_name || e.particular || 'Opening Balance',
+          service_label: e.service_label || 'Opening Balance',
+          narration: e.description || '',
+        });
         return;
       }
       const isCredit = kind === 'credit' || kind === 'contra' || e.entry_type === 'sales';
@@ -390,27 +416,83 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       });
     }
 
+    // Sort opening anchors oldest -> newest (latest anchor on/before a date wins as the reset point)
+    openingAnchors.sort((a, b) => {
+      if (a.entry_date !== b.entry_date) return a.entry_date.localeCompare(b.entry_date);
+      return (a.created_at || '').localeCompare(b.created_at || '');
+    });
+
+    // Latest anchor on or before the start of the active period
+    let periodAnchor: (typeof openingAnchors)[number] | null = null;
+    for (const anchor of openingAnchors) {
+      if (anchor.entry_date <= dateRange.from) {
+        periodAnchor = anchor;
+      }
+    }
+
     // Sort strictly oldest -> newest so Running Balance matches Excel (=I3+H4-G4)
     combined.sort((a, b) => {
       if (a.entry_date !== b.entry_date) return a.entry_date.localeCompare(b.entry_date);
       return (a.created_at || '').localeCompare(b.created_at || '');
     });
 
-    // Fold prior-period rows into opening balance
-    let periodOpening = manualOpening;
+    // Start from the latest anchor (if any) and fold only transactions after that anchor and before dateRange.from
+    let periodOpening = periodAnchor ? periodAnchor.amount : 0;
+    const anchorDate = periodAnchor ? periodAnchor.entry_date : '0000-01-01';
     const inPeriod: Omit<LedgerRow, 'running_balance'>[] = [];
     for (const row of combined) {
       if (row.entry_date < dateRange.from) {
-        periodOpening += row.credit - row.debit;
+        if (row.entry_date >= anchorDate) {
+          periodOpening += row.credit - row.debit;
+        }
       } else if (row.entry_date <= dateRange.to) {
         inPeriod.push(row);
       }
     }
 
+    // Include any mid-period opening balance anchors inside the period as visible reset rows
+    openingAnchors.forEach((anchor) => {
+      if (anchor.entry_date > dateRange.from && anchor.entry_date <= dateRange.to) {
+        inPeriod.push({
+          id: anchor.id,
+          rawId: anchor.rawId,
+          entry_date: anchor.entry_date,
+          created_at: anchor.created_at,
+          employee_name: '',
+          branch_id: anchor.branch_id,
+          branch_name: anchor.branch_name,
+          payee_name: anchor.payee_name || 'Opening Balance',
+          service_label: 'Opening Balance Reset',
+          narration: anchor.narration || 'Resets running balance from this date',
+          entry_kind: 'opening_balance',
+          debit: 0,
+          credit: anchor.amount,
+          customer_cost: 0,
+          profit: 0,
+          remarks: anchor.remarks,
+          receipt_url: null,
+          source: 'Manual',
+          is_auto: false,
+        });
+      }
+    });
+
+    inPeriod.sort((a, b) => {
+      if (a.entry_date !== b.entry_date) return a.entry_date.localeCompare(b.entry_date);
+      // Opening balance reset runs before same-day transactions
+      if (a.entry_kind === 'opening_balance' && b.entry_kind !== 'opening_balance') return -1;
+      if (b.entry_kind === 'opening_balance' && a.entry_kind !== 'opening_balance') return 1;
+      return (a.created_at || '').localeCompare(b.created_at || '');
+    });
+
     // Compute running balance across the active period
     let running = periodOpening;
     const withRunning: LedgerRow[] = inPeriod.map((row) => {
-      running = running + row.credit - row.debit;
+      if (row.entry_kind === 'opening_balance') {
+        running = row.credit;
+      } else {
+        running = running + row.credit - row.debit;
+      }
       return { ...row, running_balance: running };
     });
 
@@ -429,11 +511,12 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       );
     });
 
-    const tDebit = filtered.reduce((s, r) => s + r.debit, 0);
-    const tCredit = filtered.reduce((s, r) => s + r.credit, 0);
+    const tDebit = filtered.reduce((s, r) => s + (r.entry_kind === 'opening_balance' ? 0 : r.debit), 0);
+    const tCredit = filtered.reduce((s, r) => s + (r.entry_kind === 'opening_balance' ? 0 : r.credit), 0);
 
     return {
       openingBalance: periodOpening,
+      openingBalanceEntries: openingAnchors,
       visibleRows: filtered,
       totalDebit: tDebit,
       totalCredit: tCredit,
@@ -479,6 +562,28 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       profit: row.profit !== 0 ? String(row.profit) : '',
       payment_mode: 'cash',
       remarks: row.remarks || '',
+      receiptFile: null,
+    });
+    setIsModalOpen(true);
+  };
+
+  const openEditOpeningBalance = (anchor: (typeof openingBalanceEntries)[number]) => {
+    setIsOpeningModalOpen(false);
+    setEditingEntryId(anchor.rawId);
+    setExistingReceiptUrl(null);
+    setForm({
+      entry_kind: 'opening_balance',
+      entry_date: anchor.entry_date,
+      branch_id: anchor.branch_id || '',
+      employee_name: '',
+      payee_name: anchor.payee_name || 'Opening Balance',
+      service_label: anchor.service_label || 'Opening Balance',
+      narration: anchor.narration || '',
+      amount: String(anchor.amount),
+      customer_cost: '',
+      profit: '',
+      payment_mode: 'cash',
+      remarks: anchor.remarks || '',
       receiptFile: null,
     });
     setIsModalOpen(true);
@@ -686,7 +791,18 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="p-4 rounded-2xl bg-card border border-border">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">Opening Balance</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Opening Balance</span>
+            {!readOnly && openingBalanceEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsOpeningModalOpen(true)}
+                className="text-[10px] font-bold text-indigo-400 hover:text-indigo-300 underline underline-offset-2 cursor-pointer"
+              >
+                Manage ({openingBalanceEntries.length})
+              </button>
+            )}
+          </div>
           <p className="text-xl font-mono font-black text-foreground mt-1">
             {formatOMR(openingBalance)} <span className="text-xs font-semibold text-muted-foreground">OMR</span>
           </p>
@@ -830,7 +946,18 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <td className="py-2.5 px-3 text-right font-mono text-primary">{formatOMR(openingBalance)}</td>
                 <td className="py-2.5 px-3" colSpan={4}></td>
                 {!readOnly && (
-                  <td className="py-2.5 px-3 sticky right-0 z-10 bg-card border-l border-border/60 shadow-[-6px_0_12px_-6px_rgba(0,0,0,0.3)]" />
+                  <td className="py-2.5 px-3 text-center sticky right-0 z-10 bg-card border-l border-border/60 shadow-[-6px_0_12px_-6px_rgba(0,0,0,0.3)]">
+                    {openingBalanceEntries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsOpeningModalOpen(true)}
+                        className="p-1.5 rounded-lg text-indigo-400 hover:bg-indigo-500/15 cursor-pointer"
+                        title="Manage / edit / delete opening balances"
+                      >
+                        <Edit2 size={13} />
+                      </button>
+                    )}
+                  </td>
                 )}
               </tr>
 
@@ -850,11 +977,21 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 visibleRows.map((row) => (
                   <tr
                     key={row.id}
-                    className={`hover:bg-muted/20 transition-colors ${row.entry_kind === 'contra' ? 'bg-sky-500/[0.04]' : ''}`}
+                    className={`hover:bg-muted/20 transition-colors ${
+                      row.entry_kind === 'opening_balance'
+                        ? 'bg-indigo-500/10 font-semibold'
+                        : row.entry_kind === 'contra'
+                          ? 'bg-sky-500/[0.04]'
+                          : ''
+                    }`}
                   >
                     <td className="py-2.5 px-3 font-mono whitespace-nowrap text-muted-foreground">{row.entry_date}</td>
                     <td className="py-2.5 px-3 font-semibold text-foreground whitespace-nowrap">
-                      {row.entry_kind === 'contra' ? (
+                      {row.entry_kind === 'opening_balance' ? (
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-400 text-[10px] font-bold uppercase inline-flex items-center gap-1">
+                          <Wallet size={10} /> Opening
+                        </span>
+                      ) : row.entry_kind === 'contra' ? (
                         <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-bold uppercase inline-flex items-center gap-1">
                           <ArrowLeftRight size={10} /> Contra
                         </span>
@@ -1076,6 +1213,11 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                     placeholder="0.000"
                     className="w-full bg-background border border-border rounded-xl px-3 py-2 font-mono font-bold text-sm text-foreground"
                   />
+                  {form.entry_kind === 'opening_balance' && (
+                    <p className="text-[11px] text-indigo-400/90 mt-1.5 leading-relaxed">
+                      Resets the running balance from this date forward (it does not add to earlier opening balances). Use the 1st of a month (e.g. 2027-01-01) for a monthly opening balance.
+                    </p>
+                  )}
                 </div>
                 {form.entry_kind !== 'opening_balance' && (
                   <div>
@@ -1203,6 +1345,99 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Manage Opening Balances Modal */}
+      {isOpeningModalOpen && (
+        <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-card border border-border rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-foreground">Manage Opening Balances</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Each entry resets the balance from its date forward. Edit or delete any accidental entry.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOpeningModalOpen(false)}
+                className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-5 max-h-[60vh] overflow-y-auto space-y-2.5">
+              {openingBalanceEntries.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-6">
+                  No opening balance entries saved yet.
+                </p>
+              ) : (
+                openingBalanceEntries.map((anchor) => (
+                  <div
+                    key={anchor.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-background border border-border"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-indigo-400">{anchor.entry_date}</span>
+                        <span className="text-[11px] text-muted-foreground">· {anchor.branch_name}</span>
+                      </div>
+                      <p className="font-mono text-sm font-black text-foreground mt-0.5">
+                        {formatOMR(anchor.amount)} <span className="text-xs font-semibold text-muted-foreground">OMR</span>
+                      </p>
+                      {anchor.remarks && (
+                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{anchor.remarks}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditOpeningBalance(anchor)}
+                        className="p-2 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 cursor-pointer"
+                        title="Edit opening balance"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Delete opening balance of ${formatOMR(anchor.amount)} OMR (${anchor.entry_date})?`)) {
+                            deleteMutation.mutate(anchor.rawId);
+                          }
+                        }}
+                        className="p-2 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        title="Delete opening balance"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-border bg-muted/10 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpeningModalOpen(false);
+                  openModal('opening_balance');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-400 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus size={13} /> Add Opening Balance
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpeningModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
