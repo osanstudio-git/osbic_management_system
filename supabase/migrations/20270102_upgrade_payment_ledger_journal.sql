@@ -75,7 +75,9 @@ CREATE POLICY "Accounts and HR can read journal entries"
     )
   );
 
--- WRITE (INSERT/UPDATE/DELETE): Admin, Managers, and Accounts ONLY (NOT HR)
+-- WRITE (INSERT/UPDATE/DELETE): Admin, Managers, Accounts, and HR staff
+-- (HR Portal tab itself stays visually read-only; write access lets HR/Accounts
+-- staff like Mufeeda record entries from Accounts -> Journal & Payment Ledger)
 DROP POLICY IF EXISTS "Accounts and admins can manage journal entries" ON public.general_journal_entries;
 CREATE POLICY "Accounts and admins can manage journal entries"
   ON public.general_journal_entries
@@ -85,10 +87,10 @@ CREATE POLICY "Accounts and admins can manage journal entries"
       SELECT 1 FROM public.profiles p
       WHERE p.id = auth.uid()
         AND (
-          p.role IN ('admin', 'accounts')
+          p.role IN ('admin', 'accounts', 'hr')
           OR p.is_manager = true
           OR p.can_do_accounts = true
-          OR p.department = 'accounts'
+          OR p.department IN ('accounts', 'hr')
         )
     )
   )
@@ -97,10 +99,10 @@ CREATE POLICY "Accounts and admins can manage journal entries"
       SELECT 1 FROM public.profiles p
       WHERE p.id = auth.uid()
         AND (
-          p.role IN ('admin', 'accounts')
+          p.role IN ('admin', 'accounts', 'hr')
           OR p.is_manager = true
           OR p.can_do_accounts = true
-          OR p.department = 'accounts'
+          OR p.department IN ('accounts', 'hr')
         )
     )
   );

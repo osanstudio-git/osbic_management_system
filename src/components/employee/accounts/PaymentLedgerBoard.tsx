@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Plus, Search, Download, Eye, Paperclip, Trash2, X, Loader2,
+  Plus, Search, Download, Eye, Paperclip, Trash2, Edit2, X, Loader2,
   ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Wallet, RefreshCw,
   FileSpreadsheet, CheckCircle2, Lock
 } from 'lucide-react';
@@ -87,6 +87,8 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   const [includeAutoSync, setIncludeAutoSync] = useState(true);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [existingReceiptUrl, setExistingReceiptUrl] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{ url: string; title: string } | null>(null);
 
@@ -440,6 +442,8 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   }, [manualEntries, autoJobPayments, autoWalkinSales, autoBranchIncome, autoJobExpenses, includeAutoSync, selectedBranchId, dateRange, kindFilter, searchQuery]);
 
   const openModal = (defaultKind: LedgerEntryKind = 'debit') => {
+    setEditingEntryId(null);
+    setExistingReceiptUrl(null);
     setForm({
       entry_kind: defaultKind,
       entry_date: format(new Date(), 'yyyy-MM-dd'),
@@ -458,6 +462,28 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     setIsModalOpen(true);
   };
 
+  const openEditModal = (row: LedgerRow) => {
+    if (!row.rawId || row.is_auto) return;
+    setEditingEntryId(row.rawId);
+    setExistingReceiptUrl(row.receipt_url);
+    setForm({
+      entry_kind: row.entry_kind,
+      entry_date: row.entry_date,
+      branch_id: row.branch_id || '',
+      employee_name: row.employee_name || '',
+      payee_name: row.payee_name || '',
+      service_label: row.service_label || '',
+      narration: row.narration || '',
+      amount: String(row.credit > 0 ? row.credit : row.debit),
+      customer_cost: row.customer_cost > 0 ? String(row.customer_cost) : '',
+      profit: row.profit !== 0 ? String(row.profit) : '',
+      payment_mode: 'cash',
+      remarks: row.remarks || '',
+      receiptFile: null,
+    });
+    setIsModalOpen(true);
+  };
+
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmt = parseFloat(form.amount);
@@ -467,7 +493,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
 
     setIsSubmitting(true);
     try {
-      let receiptUrl: string | null = null;
+      let receiptUrl: string | null = existingReceiptUrl;
       if (form.receiptFile) {
         const ext = form.receiptFile.name.split('.').pop();
         const filePath = `journal_receipts/ledger_${Date.now()}.${ext}`;
@@ -478,7 +504,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
 
       const isCreditSide = form.entry_kind === 'credit' || form.entry_kind === 'contra' || form.entry_kind === 'opening_balance';
 
-      const { error } = await (supabase.from('general_journal_entries') as any).insert({
+      const payload = {
         branch_id: form.branch_id || null,
         entry_date: form.entry_date,
         particular: form.payee_name.trim() || (form.entry_kind === 'opening_balance' ? 'Opening Balance' : form.service_label || 'Ledger Entry'),
@@ -495,17 +521,32 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
         payment_mode: form.payment_mode,
         category: form.service_label.trim().toLowerCase().replace(/\s+/g, '_') || 'general_expense',
         receipt_url: receiptUrl,
-        recorded_by: profile?.id || null,
-      });
+        updated_at: new Date().toISOString(),
+      };
 
-      if (error) throw error;
+      if (editingEntryId) {
+        const { error } = await (supabase.from('general_journal_entries') as any)
+          .update(payload)
+          .eq('id', editingEntryId);
+        if (error) throw error;
+        toast.success('Ledger entry updated & running balance recalculated!');
+      } else {
+        const { error } = await (supabase.from('general_journal_entries') as any)
+          .insert({
+            ...payload,
+            recorded_by: profile?.id || null,
+          });
+        if (error) throw error;
+        toast.success(
+          form.entry_kind === 'opening_balance'
+            ? 'Opening balance saved!'
+            : 'Ledger entry added & running balance updated!'
+        );
+      }
 
-      toast.success(
-        form.entry_kind === 'opening_balance'
-          ? 'Opening balance saved!'
-          : 'Ledger entry added & running balance updated!'
-      );
       setIsModalOpen(false);
+      setEditingEntryId(null);
+      setExistingReceiptUrl(null);
       queryClient.invalidateQueries({ queryKey: ['general_journal_entries'] });
     } catch (err: any) {
       console.error('Save ledger entry error:', err);
@@ -772,7 +813,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <th className="py-3 px-3 text-right whitespace-nowrap">Profit</th>
                 <th className="py-3 px-3 text-center">Slip</th>
                 <th className="py-3 px-3">Remarks</th>
-                {!readOnly && <th className="py-3 px-2 text-center">Del</th>}
+                {!readOnly && <th className="py-3 px-2 text-center whitespace-nowrap">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -855,20 +896,30 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                     </td>
                     <td className="py-2.5 px-3 text-muted-foreground max-w-[160px] truncate" title={row.remarks}>{row.remarks || '—'}</td>
                     {!readOnly && (
-                      <td className="py-2.5 px-2 text-center">
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
                         {!row.is_auto && row.rawId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm('Delete this ledger entry?')) {
-                                deleteMutation.mutate(row.rawId!);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                            title="Delete manual entry"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(row)}
+                              className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 cursor-pointer"
+                              title="Edit entry"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (window.confirm('Delete this ledger entry?')) {
+                                  deleteMutation.mutate(row.rawId!);
+                                }
+                              }}
+                              className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                              title="Delete manual entry"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
                         )}
                       </td>
                     )}
@@ -893,7 +944,9 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
           >
             <div className="px-6 py-4 border-b border-border bg-muted/20 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-syne font-bold text-foreground">Add Payment Ledger Entry</h3>
+                <h3 className="text-base font-syne font-bold text-foreground">
+                  {editingEntryId ? 'Edit Payment Ledger Entry' : 'Add Payment Ledger Entry'}
+                </h3>
                 <p className="text-[11px] text-muted-foreground">Updates Debit / Credit and live Running Balance automatically.</p>
               </div>
               <button type="button" onClick={() => setIsModalOpen(false)} className="p-2 rounded-xl hover:bg-muted text-muted-foreground cursor-pointer">
@@ -1116,7 +1169,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 className="px-5 py-2 rounded-xl bg-primary text-[#0A0F1E] text-xs font-bold flex items-center gap-1.5 hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-                <span>{isSubmitting ? 'Saving...' : 'Save to Ledger'}</span>
+                <span>{isSubmitting ? 'Saving...' : editingEntryId ? 'Update Entry' : 'Save to Ledger'}</span>
               </button>
             </div>
           </form>
