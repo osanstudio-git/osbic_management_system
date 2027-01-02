@@ -141,6 +141,13 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
 
   // Sub-filters for tabs
   const [salesReceiptFilter, setSalesReceiptFilter] = useState<'all' | 'missing' | 'attached'>('all');
+  const [salesViewMode, setSalesViewMode] = useState<'grouped' | 'by_employee' | 'individual'>('grouped');
+  const [salesPeriodFilter, setSalesPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [salesDateFrom, setSalesDateFrom] = useState('');
+  const [salesDateTo, setSalesDateTo] = useState('');
+  const [salesRepFilter, setSalesRepFilter] = useState<string>('all');
+  const [expandedSalesGroups, setExpandedSalesGroups] = useState<Record<string, boolean>>({});
+  const [expandedSalesReps, setExpandedSalesReps] = useState<Record<string, boolean>>({});
   const [govReceiptFilter, setGovReceiptFilter] = useState<'all' | 'missing' | 'attached'>('all');
   const [govEntityFilter, setGovEntityFilter] = useState<'all' | 'mol' | 'rop' | 'mociip' | 'occi' | 'other'>('all');
   const [complianceFilter, setComplianceFilter] = useState<'all' | 'critical_15' | 'expiring_soon' | 'expired' | 'compliant'>(
@@ -298,24 +305,175 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
     setIsLogAttendanceOpen(false);
   };
 
-  // Filtered Sales List
+  // Unique sales employees for dropdown filter
+  const salesRepOptions = useMemo(() => {
+    const names = new Set<string>();
+    (auditData?.sales || []).forEach(item => {
+      if (item.salesRepName) names.add(item.salesRepName);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [auditData?.sales]);
+
+  // Filtered Sales List (applies period, employee, receipt status, and search)
   const filteredSales = useMemo(() => {
     const list = auditData?.sales || [];
+    const now = new Date();
+    const todayStr = format(now, 'yyyy-MM-dd');
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - now.getDay());
+    const weekStartStr = format(weekStart, 'yyyy-MM-dd');
+    const monthStartStr = format(new Date(now.getFullYear(), now.getMonth(), 1), 'yyyy-MM-dd');
+
     return list.filter(item => {
       if (salesReceiptFilter === 'missing' && item.hasReceipt) return false;
       if (salesReceiptFilter === 'attached' && !item.hasReceipt) return false;
+      if (salesRepFilter !== 'all' && item.salesRepName !== salesRepFilter) return false;
+
+      if (salesPeriodFilter !== 'all') {
+        const dayStr = item.date ? item.date.slice(0, 10) : '';
+        if (!dayStr) return false;
+        if (salesPeriodFilter === 'today' && dayStr !== todayStr) return false;
+        if (salesPeriodFilter === 'week' && (dayStr < weekStartStr || dayStr > todayStr)) return false;
+        if (salesPeriodFilter === 'month' && (dayStr < monthStartStr || dayStr > todayStr)) return false;
+        if (salesPeriodFilter === 'custom') {
+          if (salesDateFrom && dayStr < salesDateFrom) return false;
+          if (salesDateTo && dayStr > salesDateTo) return false;
+        }
+      }
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchClient = item.clientName.toLowerCase().includes(q);
+        const matchCompany = (item.companyName || '').toLowerCase().includes(q);
         const matchService = item.serviceType.toLowerCase().includes(q);
         const matchRep = item.salesRepName.toLowerCase().includes(q);
         const matchCode = item.jobCode.toLowerCase().includes(q);
-        if (!matchClient && !matchService && !matchRep && !matchCode) return false;
+        if (!matchClient && !matchCompany && !matchService && !matchRep && !matchCode) return false;
       }
       return true;
     });
-  }, [auditData?.sales, salesReceiptFilter, searchQuery]);
+  }, [auditData?.sales, salesReceiptFilter, salesRepFilter, salesPeriodFilter, salesDateFrom, salesDateTo, searchQuery]);
+
+  // Live KPI metrics for active Sales Audit filter
+  const salesAuditStats = useMemo(() => {
+    const totalCount = filteredSales.length;
+    const totalRevenue = filteredSales.reduce((s, i) => s + (Number(i.totalAmount) || 0), 0);
+    const totalWorkFee = filteredSales.reduce((s, i) => s + (Number(i.workFee) || 0), 0);
+    const totalGovFee = filteredSales.reduce((s, i) => s + (Number(i.ministryFee) || 0), 0);
+    const totalPaid = filteredSales.reduce((s, i) => s + (Number(i.advanceAmount) || 0), 0);
+    const withReceipt = filteredSales.filter(i => i.hasReceipt).length;
+    const missingReceipt = totalCount - withReceipt;
+    const compliance = totalCount > 0 ? Math.round((withReceipt / totalCount) * 100) : 100;
+    return { totalCount, totalRevenue, totalWorkFee, totalGovFee, totalPaid, withReceipt, missingReceipt, compliance };
+  }, [filteredSales]);
+
+  // Grouped by Client + Day + Sales Rep (so same-day package/multi-service jobs sit under one row)
+  const groupedSales = useMemo(() => {
+    const map = new Map<string, {
+      key: string;
+      day: string;
+      clientName: string;
+      companyName: string | null;
+      clientPhone: string | null;
+      salesRepName: string;
+      branchName: string;
+      items: typeof filteredSales;
+      totalAmount: number;
+      workFee: number;
+      ministryFee: number;
+      advanceAmount: number;
+      remainingAmount: number;
+      attachedCount: number;
+      missingCount: number;
+    }>();
+
+    filteredSales.forEach(item => {
+      const day = item.date ? item.date.slice(0, 10) : 'N/A';
+      const clientKey = (item.clientName || 'Unknown').trim().toLowerCase();
+      const key = `${day}__${clientKey}__${item.salesRepName}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          day,
+          clientName: item.clientName,
+          companyName: item.companyName || null,
+          clientPhone: item.clientPhone || null,
+          salesRepName: item.salesRepName,
+          branchName: item.branchName,
+          items: [],
+          totalAmount: 0,
+          workFee: 0,
+          ministryFee: 0,
+          advanceAmount: 0,
+          remainingAmount: 0,
+          attachedCount: 0,
+          missingCount: 0,
+        });
+      }
+      const g = map.get(key)!;
+      g.items.push(item);
+      g.totalAmount += Number(item.totalAmount) || 0;
+      g.workFee += Number(item.workFee) || 0;
+      g.ministryFee += Number(item.ministryFee) || 0;
+      g.advanceAmount += Number(item.advanceAmount) || 0;
+      g.remainingAmount += Number(item.remainingAmount) || 0;
+      if (item.hasReceipt) g.attachedCount += 1;
+      else g.missingCount += 1;
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.day.localeCompare(a.day));
+  }, [filteredSales]);
+
+  // Aggregated By Sales Employee (weekly/monthly employee report)
+  const salesByEmployee = useMemo(() => {
+    const map = new Map<string, {
+      salesRepName: string;
+      branchName: string;
+      dealCount: number;
+      groupKeys: Set<string>;
+      totalAmount: number;
+      workFee: number;
+      ministryFee: number;
+      advanceAmount: number;
+      remainingAmount: number;
+      attachedCount: number;
+      missingCount: number;
+      items: typeof filteredSales;
+    }>();
+
+    filteredSales.forEach(item => {
+      const rep = item.salesRepName || 'Unassigned';
+      if (!map.has(rep)) {
+        map.set(rep, {
+          salesRepName: rep,
+          branchName: item.branchName,
+          dealCount: 0,
+          groupKeys: new Set(),
+          totalAmount: 0,
+          workFee: 0,
+          ministryFee: 0,
+          advanceAmount: 0,
+          remainingAmount: 0,
+          attachedCount: 0,
+          missingCount: 0,
+          items: [],
+        });
+      }
+      const r = map.get(rep)!;
+      r.dealCount += 1;
+      r.groupKeys.add(`${item.date ? item.date.slice(0, 10) : 'N/A'}__${(item.clientName || '').toLowerCase()}`);
+      r.totalAmount += Number(item.totalAmount) || 0;
+      r.workFee += Number(item.workFee) || 0;
+      r.ministryFee += Number(item.ministryFee) || 0;
+      r.advanceAmount += Number(item.advanceAmount) || 0;
+      r.remainingAmount += Number(item.remainingAmount) || 0;
+      if (item.hasReceipt) r.attachedCount += 1;
+      else r.missingCount += 1;
+      r.items.push(item);
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.totalAmount - a.totalAmount);
+  }, [filteredSales]);
 
   // Filtered Gov Outflows List
   const filteredGovOutflows = useMemo(() => {
@@ -606,12 +764,15 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
   // Export CSV
   const handleExportCSV = () => {
     if (activeTab === 'sales') {
-      const headers = ['Date', 'Job Code', 'Client Name', 'Service', 'Total OMR', 'Advance OMR', 'Remaining OMR', 'Receipt Attached', 'Sales Rep', 'Branch'];
+      const headers = ['Date', 'Job Code', 'Client Name', 'Company', 'Service', 'Work Fee OMR', 'Gov Fee OMR', 'Total OMR', 'Advance / Paid OMR', 'Remaining OMR', 'Receipt Attached', 'Sales Rep', 'Branch'];
       const rows = filteredSales.map(s => [
         s.date ? format(parseISO(s.date), 'dd/MM/yyyy') : '',
         s.jobCode,
         `"${s.clientName.replace(/"/g, '""')}"`,
+        `"${(s.companyName || '').replace(/"/g, '""')}"`,
         `"${s.serviceType.replace(/"/g, '""')}"`,
+        (Number(s.workFee) || 0).toFixed(3),
+        (Number(s.ministryFee) || 0).toFixed(3),
         (Number(s.totalAmount) || 0).toFixed(3),
         (Number(s.advanceAmount) || 0).toFixed(3),
         (Number(s.remainingAmount) || 0).toFixed(3),
@@ -1385,15 +1546,18 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
       {/* ─── TAB 1: SALES & FINANCE AUDIT ───────────────────────────────────── */}
       {activeTab === 'sales' && (
         <div className="space-y-4">
-          {/* Dedicated Sales Audit KPI Cards */}
+          {/* Dedicated Sales Audit KPI Cards (live from active filters) */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-1">
               <div className="flex items-center justify-between text-muted-foreground">
                 <span className="text-[10px] font-bold uppercase tracking-wider">{isRtl ? 'إجمالي المبيعات' : 'Sales Logged'}</span>
                 <DollarSign size={16} className="text-emerald-400" />
               </div>
-              <p className="text-2xl font-black font-syne text-foreground">{auditData?.kpis.totalSalesCount ?? 0}</p>
-              <p className="text-[11px] text-emerald-400 font-mono font-bold">OMR {(auditData?.kpis.totalSalesRevenue ?? 0).toFixed(3)}</p>
+              <p className="text-2xl font-black text-foreground">{salesAuditStats.totalCount}</p>
+              <p className="text-[11px] text-emerald-400 font-mono font-bold">OMR {salesAuditStats.totalRevenue.toFixed(3)}</p>
+              <p className="text-[10px] text-muted-foreground font-mono">
+                Work: {salesAuditStats.totalWorkFee.toFixed(3)} · Gov: {salesAuditStats.totalGovFee.toFixed(3)}
+              </p>
             </div>
 
             <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-1">
@@ -1401,25 +1565,27 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
                 <span className="text-[10px] font-bold uppercase tracking-wider">{isRtl ? 'سندات معتمدة' : 'Verified Receipts'}</span>
                 <CheckCircle2 size={16} className="text-blue-400" />
               </div>
-              <p className="text-2xl font-black font-syne text-blue-400">{auditData?.kpis.salesWithReceipt ?? 0}</p>
-              <p className="text-[11px] text-muted-foreground">{isRtl ? 'سند قبض مؤكد' : 'Voucher slips attached'}</p>
+              <p className="text-2xl font-black text-blue-400">{salesAuditStats.withReceipt}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {groupedSales.length} {isRtl ? 'عمل مجمع' : 'grouped works'} · {salesByEmployee.length} {isRtl ? 'موظف' : 'reps'}
+              </p>
             </div>
 
             <button
-              onClick={() => setSalesReceiptFilter('missing')}
-              className={`p-4 rounded-2xl border text-left transition-all space-y-1 shadow-sm ${(auditData?.kpis.salesMissingReceipt ?? 0) > 0
+              onClick={() => setSalesReceiptFilter(salesReceiptFilter === 'missing' ? 'all' : 'missing')}
+              className={`p-4 rounded-2xl border text-left transition-all space-y-1 shadow-sm cursor-pointer ${salesAuditStats.missingReceipt > 0
                   ? 'bg-rose-500/10 border-rose-500/40 hover:bg-rose-500/20'
                   : 'bg-card border-border/80'
                 }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
-                  {(auditData?.kpis.salesMissingReceipt ?? 0) > 0 && <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />}
+                  {salesAuditStats.missingReceipt > 0 && <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />}
                   {isRtl ? 'سندات غير مرفقة' : 'Missing Slips'}
                 </span>
                 <AlertTriangle size={16} className="text-rose-400" />
               </div>
-              <p className="text-2xl font-black font-syne text-rose-400">{auditData?.kpis.salesMissingReceipt ?? 0}</p>
+              <p className="text-2xl font-black text-rose-400">{salesAuditStats.missingReceipt}</p>
               <p className="text-[11px] text-rose-400/80">{isRtl ? 'اضغط لعرض النواقص' : 'Click to filter missing'}</p>
             </button>
 
@@ -1428,27 +1594,103 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
                 <span className="text-[10px] font-bold uppercase tracking-wider">{isRtl ? 'نسبة الامتثال بالسندات' : 'Slip Compliance'}</span>
                 <FileCheck size={16} className="text-primary" />
               </div>
-              <p className="text-2xl font-black font-syne text-primary">
-                {auditData?.kpis.totalSalesCount
-                  ? Math.round(((auditData.kpis.salesWithReceipt || 0) / auditData.kpis.totalSalesCount) * 100)
-                  : 100}%
-              </p>
+              <p className="text-2xl font-black text-primary">{salesAuditStats.compliance}%</p>
               <p className="text-[11px] text-muted-foreground">{isRtl ? 'جاهزية التدقيق المالي' : 'Financial audit readiness'}</p>
             </div>
           </div>
-          {/* Sub-Filters Pill Bar */}
+
+          {/* View Mode + Period + Employee Filter Toolbar */}
+          <div className="bg-card border border-border/80 rounded-2xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* View Switcher */}
+            <div className="flex flex-wrap items-center gap-1.5 bg-muted/30 p-1 rounded-xl border border-border/60">
+              {([
+                { key: 'grouped', label: isRtl ? 'مجمّع حسب العمل' : 'Grouped by Work', count: groupedSales.length },
+                { key: 'by_employee', label: isRtl ? 'حسب الموظف' : 'By Employee', count: salesByEmployee.length },
+                { key: 'individual', label: isRtl ? 'جميع الصفوف' : 'All Rows', count: filteredSales.length },
+              ] as const).map(v => (
+                <button
+                  key={v.key}
+                  onClick={() => setSalesViewMode(v.key)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${salesViewMode === v.key
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                  <span>{v.label}</span>
+                  <span className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-mono ${salesViewMode === v.key ? 'bg-black/15' : 'bg-muted'}`}>
+                    {v.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Period + Employee Controls */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex items-center gap-1 bg-muted/30 p-1 rounded-xl border border-border/60">
+                {([
+                  { key: 'all', label: isRtl ? 'الكل' : 'All' },
+                  { key: 'today', label: isRtl ? 'اليوم' : 'Today' },
+                  { key: 'week', label: isRtl ? 'هذا الأسبوع' : 'Week' },
+                  { key: 'month', label: isRtl ? 'هذا الشهر' : 'Month' },
+                  { key: 'custom', label: isRtl ? 'مخصص' : 'Custom' },
+                ] as const).map(p => (
+                  <button
+                    key={p.key}
+                    onClick={() => setSalesPeriodFilter(p.key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${salesPeriodFilter === p.key
+                        ? 'bg-card text-foreground shadow-sm border border-border'
+                        : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {salesPeriodFilter === 'custom' && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={salesDateFrom}
+                    onChange={e => setSalesDateFrom(e.target.value)}
+                    className="bg-background border border-border rounded-xl px-2 py-1 text-[11px] text-foreground"
+                  />
+                  <span className="text-muted-foreground">to</span>
+                  <input
+                    type="date"
+                    value={salesDateTo}
+                    onChange={e => setSalesDateTo(e.target.value)}
+                    className="bg-background border border-border rounded-xl px-2 py-1 text-[11px] text-foreground"
+                  />
+                </div>
+              )}
+
+              <select
+                value={salesRepFilter}
+                onChange={e => setSalesRepFilter(e.target.value)}
+                className="bg-background border border-border rounded-xl px-3 py-1.5 text-xs font-semibold text-foreground"
+              >
+                <option value="all">{isRtl ? 'جميع الموظفين' : 'All Employees'}</option>
+                {salesRepOptions.map(rep => (
+                  <option key={rep} value={rep}>{rep}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Receipt Status Pills */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 bg-card p-1 rounded-xl border border-border/80">
               <button
                 onClick={() => setSalesReceiptFilter('all')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${salesReceiptFilter === 'all' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${salesReceiptFilter === 'all' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                   }`}
               >
-                {isRtl ? 'جميع المبيعات' : 'All Sales'} ({auditData?.sales.length || 0})
+                {isRtl ? 'جميع المبيعات' : 'All Sales'} ({salesAuditStats.totalCount})
               </button>
               <button
                 onClick={() => setSalesReceiptFilter('missing')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${salesReceiptFilter === 'missing'
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${salesReceiptFilter === 'missing'
                     ? 'bg-rose-600 text-white shadow-sm'
                     : 'text-rose-400 hover:text-rose-300'
                   }`}
@@ -1456,27 +1698,278 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
                 <AlertTriangle size={12} />
                 <span>{isRtl ? 'سند ناقص (تنبيه)' : 'Missing Receipt'}</span>
                 <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-rose-500/20 font-mono">
-                  {auditData?.kpis.salesMissingReceipt || 0}
+                  {salesAuditStats.missingReceipt}
                 </span>
               </button>
               <button
                 onClick={() => setSalesReceiptFilter('attached')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${salesReceiptFilter === 'attached'
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${salesReceiptFilter === 'attached'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-emerald-400 hover:text-emerald-300'
                   }`}
               >
                 <CheckCircle2 size={12} />
-                <span>{isRtl ? 'مرفق السند' : 'Receipt Attached'}</span>
+                <span>{isRtl ? 'مرفق السند' : 'Receipt Attached'} ({salesAuditStats.withReceipt})</span>
               </button>
             </div>
 
             <span className="text-xs text-muted-foreground font-mono">
-              {filteredSales.length} {isRtl ? 'معاملة مسجلة' : 'transactions listed'}
+              {filteredSales.length} {isRtl ? 'معاملة مسجلة' : 'services'} · {groupedSales.length} {isRtl ? 'عمل مجمع' : 'grouped works'}
             </span>
           </div>
 
-          {/* Sales Audit Table */}
+          {/* ── VIEW 1: GROUPED BY CLIENT / WORK ── */}
+          {salesViewMode === 'grouped' && (
+            <div className="bg-card border border-border/80 rounded-2xl overflow-hidden shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-muted/40 border-b border-border/60 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Client / Work Package</th>
+                      <th className="py-3 px-4">Services Included</th>
+                      <th className="py-3 px-4 text-right">Work Fee</th>
+                      <th className="py-3 px-4 text-right">Gov Fee</th>
+                      <th className="py-3 px-4 text-right">Total (OMR)</th>
+                      <th className="py-3 px-4 text-right">Paid</th>
+                      <th className="py-3 px-4 text-center">Slips</th>
+                      <th className="py-3 px-4">Sales Rep</th>
+                      <th className="py-3 px-4 text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/30">
+                    {loadingAudit ? (
+                      <tr><td colSpan={10} className="py-12 text-center text-muted-foreground">Loading sales audit...</td></tr>
+                    ) : groupedSales.length === 0 ? (
+                      <tr><td colSpan={10} className="py-12 text-center text-muted-foreground">No sales records match this filter.</td></tr>
+                    ) : (
+                      groupedSales.map(group => {
+                        const isExpanded = Boolean(expandedSalesGroups[group.key]);
+                        const summaryServices = group.items.map(i => i.serviceType).join(' + ');
+                        return (
+                          <React.Fragment key={group.key}>
+                            <tr
+                              onClick={() => setExpandedSalesGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))}
+                              className="hover:bg-muted/20 transition-colors cursor-pointer"
+                            >
+                              <td className="py-3 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                                {group.day !== 'N/A' ? format(parseISO(group.day), 'dd MMM yyyy') : 'N/A'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <p className="font-bold text-foreground">{group.clientName}</p>
+                                {group.companyName && <p className="text-[10px] text-muted-foreground">{group.companyName}</p>}
+                                <p className="text-[10px] font-mono text-primary/90 mt-0.5">
+                                  {group.items.length} {group.items.length === 1 ? 'service' : 'services'}
+                                </p>
+                              </td>
+                              <td className="py-3 px-4 max-w-[260px]">
+                                <span className="font-medium text-foreground block truncate" title={summaryServices}>
+                                  {summaryServices}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground font-mono">
+                                  {group.items.map(i => i.jobCode).join(', ')}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono text-emerald-400">{group.workFee.toFixed(3)}</td>
+                              <td className="py-3 px-4 text-right font-mono text-blue-400">{group.ministryFee.toFixed(3)}</td>
+                              <td className="py-3 px-4 text-right font-mono font-bold text-foreground">OMR {group.totalAmount.toFixed(3)}</td>
+                              <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400">OMR {group.advanceAmount.toFixed(3)}</td>
+                              <td className="py-3 px-4 text-center whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${group.missingCount === 0
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                    : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                  }`}>
+                                  {group.attachedCount}/{group.items.length} Attached
+                                </span>
+                              </td>
+                              <td className="py-3 px-4">
+                                <p className="font-semibold text-foreground whitespace-nowrap">{group.salesRepName}</p>
+                                <span className="text-[9.5px] text-muted-foreground">{group.branchName}</span>
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-muted/50 text-foreground text-[10.5px] font-bold">
+                                  {isExpanded ? 'Hide' : 'Expand'}
+                                  <ChevronRight size={12} className={`transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+                                </span>
+                              </td>
+                            </tr>
+
+                            {isExpanded && group.items.map(sub => (
+                              <tr key={sub.id} className="bg-muted/15 text-[11.5px]">
+                                <td className="py-2.5 px-4 pl-8 font-mono text-muted-foreground">↳ {sub.jobCode}</td>
+                                <td className="py-2.5 px-4 text-muted-foreground">{sub.clientName}</td>
+                                <td className="py-2.5 px-4 font-medium text-foreground">{sub.serviceType}</td>
+                                <td className="py-2.5 px-4 text-right font-mono text-emerald-400">{(sub.workFee ?? 0).toFixed(3)}</td>
+                                <td className="py-2.5 px-4 text-right font-mono text-blue-400">{(sub.ministryFee ?? 0).toFixed(3)}</td>
+                                <td className="py-2.5 px-4 text-right font-mono font-bold">OMR {(sub.totalAmount ?? 0).toFixed(3)}</td>
+                                <td className="py-2.5 px-4 text-right font-mono text-emerald-400">OMR {(sub.advanceAmount ?? 0).toFixed(3)}</td>
+                                <td className="py-2.5 px-4 text-center">
+                                  {sub.hasReceipt ? (
+                                    <span className="text-emerald-400 font-bold text-[10px]">Uploaded</span>
+                                  ) : (
+                                    <span className="text-rose-400 font-bold text-[10px]">Missing</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-4 text-muted-foreground">{sub.salesRepName}</td>
+                                <td className="py-2.5 px-4 text-right">
+                                  {sub.hasReceipt && sub.receiptUrl ? (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenReceiptPreview(sub.receiptUrl!, `Receipt: ${sub.jobCode} - ${sub.clientName}`);
+                                      }}
+                                      className="px-2 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Eye size={11} /> View Slip
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toast.error(`No receipt uploaded for ${sub.jobCode}. Contact ${sub.salesRepName}.`);
+                                      }}
+                                      className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-[10.5px] cursor-pointer"
+                                    >
+                                      Alert Rep
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ── VIEW 2: BY SALES EMPLOYEE (WEEKLY / MONTHLY SUMMARY) ── */}
+          {salesViewMode === 'by_employee' && (
+            <div className="space-y-3">
+              {salesByEmployee.length === 0 ? (
+                <div className="bg-card border border-border rounded-2xl p-12 text-center text-muted-foreground text-xs">
+                  No sales found for this period.
+                </div>
+              ) : (
+                salesByEmployee.map(rep => {
+                  const isRepOpen = Boolean(expandedSalesReps[rep.salesRepName]);
+                  return (
+                    <div key={rep.salesRepName} className="bg-card border border-border/80 rounded-2xl overflow-hidden shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSalesReps(prev => ({ ...prev, [rep.salesRepName]: !prev[rep.salesRepName] }))}
+                        className="w-full p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-muted/15 transition-colors text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/25 text-primary flex items-center justify-center font-bold text-sm shrink-0">
+                            {rep.salesRepName.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-foreground">{rep.salesRepName}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {rep.branchName} · {rep.groupKeys.size} client works · {rep.dealCount} services
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+                          <div>
+                            <span className="text-[9.5px] uppercase text-muted-foreground block font-sans font-bold">Work Fee</span>
+                            <span className="font-bold text-emerald-400">OMR {rep.workFee.toFixed(3)}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase text-muted-foreground block font-sans font-bold">Gov Fee</span>
+                            <span className="font-bold text-blue-400">OMR {rep.ministryFee.toFixed(3)}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase text-muted-foreground block font-sans font-bold">Total Sales</span>
+                            <span className="font-black text-foreground">OMR {rep.totalAmount.toFixed(3)}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase text-muted-foreground block font-sans font-bold">Collected</span>
+                            <span className="font-bold text-emerald-400">OMR {rep.advanceAmount.toFixed(3)}</span>
+                          </div>
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-sans font-bold border ${rep.missingCount === 0
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                            }`}>
+                            {rep.attachedCount} Attached · {rep.missingCount} Missing
+                          </span>
+                          <ChevronRight size={16} className={`text-muted-foreground transition-transform ${isRepOpen ? 'rotate-90' : ''}`} />
+                        </div>
+                      </button>
+
+                      {isRepOpen && (
+                        <div className="border-t border-border/60 overflow-x-auto bg-muted/10">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-muted/30 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                              <tr>
+                                <th className="py-2.5 px-4">Date / Code</th>
+                                <th className="py-2.5 px-4">Client</th>
+                                <th className="py-2.5 px-4">Service</th>
+                                <th className="py-2.5 px-4 text-right">Work Fee</th>
+                                <th className="py-2.5 px-4 text-right">Gov Fee</th>
+                                <th className="py-2.5 px-4 text-right">Total</th>
+                                <th className="py-2.5 px-4 text-right">Paid</th>
+                                <th className="py-2.5 px-4 text-center">Slip</th>
+                                <th className="py-2.5 px-4 text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/30">
+                              {rep.items.map(item => (
+                                <tr key={item.id} className="hover:bg-muted/20">
+                                  <td className="py-2.5 px-4 font-mono">
+                                    <div className="font-bold text-foreground">{item.jobCode}</div>
+                                    <div className="text-[10px] text-muted-foreground">{item.date ? format(parseISO(item.date), 'dd MMM yyyy') : 'N/A'}</div>
+                                  </td>
+                                  <td className="py-2.5 px-4 font-semibold text-foreground">{item.clientName}</td>
+                                  <td className="py-2.5 px-4 text-muted-foreground">{item.serviceType}</td>
+                                  <td className="py-2.5 px-4 text-right font-mono text-emerald-400">{(item.workFee ?? 0).toFixed(3)}</td>
+                                  <td className="py-2.5 px-4 text-right font-mono text-blue-400">{(item.ministryFee ?? 0).toFixed(3)}</td>
+                                  <td className="py-2.5 px-4 text-right font-mono font-bold text-foreground">{(item.totalAmount ?? 0).toFixed(3)}</td>
+                                  <td className="py-2.5 px-4 text-right font-mono text-emerald-400">{(item.advanceAmount ?? 0).toFixed(3)}</td>
+                                  <td className="py-2.5 px-4 text-center">
+                                    {item.hasReceipt ? (
+                                      <span className="text-emerald-400 font-bold text-[10px]">Uploaded</span>
+                                    ) : (
+                                      <span className="text-rose-400 font-bold text-[10px]">Missing</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right">
+                                    {item.hasReceipt && item.receiptUrl ? (
+                                      <button
+                                        onClick={() => handleOpenReceiptPreview(item.receiptUrl!, `Receipt: ${item.jobCode} - ${item.clientName}`)}
+                                        className="px-2 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Eye size={11} /> View Slip
+                                      </button>
+                                    ) : (
+                                      <button
+                                        onClick={() => toast.error(`No receipt uploaded for ${item.jobCode}. Contact ${item.salesRepName}.`)}
+                                        className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-bold text-[10.5px] cursor-pointer"
+                                      >
+                                        Alert Rep
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* ── VIEW 3: ALL INDIVIDUAL ROWS ── */}
+          {salesViewMode === 'individual' && (
           <div className="bg-card border border-border/80 rounded-2xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -1591,6 +2084,7 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
