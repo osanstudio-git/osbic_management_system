@@ -78,7 +78,8 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   const selectedBranchId = externalBranchId !== undefined ? externalBranchId : internalBranchId;
   const setBranch = onBranchChange || setInternalBranchId;
 
-  const [timePreset, setTimePreset] = useState<'today' | 'week' | 'month' | 'all' | 'custom'>('month');
+  const [timePreset, setTimePreset] = useState<'today' | 'week' | 'month' | 'year' | 'all' | 'custom'>('month');
+  const [selectedYear, setSelectedYear] = useState<string>(String(new Date().getFullYear()));
   const [dateFrom, setDateFrom] = useState(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [dateTo, setDateTo] = useState(() => format(endOfMonth(new Date()), 'yyyy-MM-dd'));
   const [kindFilter, setKindFilter] = useState<'all' | 'debit' | 'credit' | 'contra'>('all');
@@ -201,6 +202,23 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     },
   });
 
+  // Available years (current year + past 2 years + any year in data)
+  const availableYears = useMemo(() => {
+    const curr = new Date().getFullYear();
+    const yrs = new Set<string>([String(curr), String(curr - 1), String(curr - 2)]);
+    manualEntries.forEach((e: any) => {
+      if (e.entry_date) yrs.add(String(e.entry_date).slice(0, 4));
+    });
+    autoJobPayments.forEach((p: any) => {
+      if (p.created_at) yrs.add(String(p.created_at).slice(0, 4));
+    });
+    autoWalkinSales.forEach((w: any) => {
+      const d = w.sale_date || w.created_at;
+      if (d) yrs.add(String(d).slice(0, 4));
+    });
+    return Array.from(yrs).sort((a, b) => b.localeCompare(a));
+  }, [manualEntries, autoJobPayments, autoWalkinSales]);
+
   // Effective date bounds from preset
   const dateRange = useMemo(() => {
     const now = new Date();
@@ -220,11 +238,15 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
         to: format(endOfMonth(now), 'yyyy-MM-dd'),
       };
     }
+    if (timePreset === 'year') {
+      const yr = selectedYear || String(now.getFullYear());
+      return { from: `${yr}-01-01`, to: `${yr}-12-31` };
+    }
     if (timePreset === 'custom') {
       return { from: dateFrom || '1970-01-01', to: dateTo || '2999-12-31' };
     }
     return { from: '1970-01-01', to: '2999-12-31' };
-  }, [timePreset, dateFrom, dateTo]);
+  }, [timePreset, selectedYear, dateFrom, dateTo]);
 
   // Combine all rows chronologically & compute exact Running Balance = prev + credit - debit
   const { openingBalance, visibleRows, totalDebit, totalCredit, closingBalance } = useMemo(() => {
@@ -660,7 +682,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search employee, payee, service, narration, remarks..."
+            placeholder="Search employee, payee, category, narration, remarks..."
             className="w-full bg-background border border-border rounded-xl pl-9 pr-3 py-2 text-xs text-foreground outline-none focus:border-primary"
           />
         </div>
@@ -695,9 +717,22 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
           <option value="today">Today</option>
           <option value="week">This Week</option>
           <option value="month">This Month</option>
+          <option value="year">Full Year</option>
           <option value="all">All Time</option>
           <option value="custom">Custom Dates</option>
         </select>
+
+        {timePreset === 'year' && (
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            className="bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold font-mono text-foreground"
+          >
+            {availableYears.map((yr) => (
+              <option key={yr} value={yr}>{yr}</option>
+            ))}
+          </select>
+        )}
 
         {timePreset === 'custom' && (
           <div className="flex items-center gap-1.5">
@@ -728,7 +763,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <th className="py-3 px-3 whitespace-nowrap">Employee</th>
                 <th className="py-3 px-3 whitespace-nowrap">Branch</th>
                 <th className="py-3 px-3">Customer / Payee</th>
-                <th className="py-3 px-3">Service</th>
+                <th className="py-3 px-3">Category</th>
                 <th className="py-3 px-3">Narration</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap text-rose-400">Paid / Debit</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap text-emerald-400">Received / Credit</th>
@@ -976,7 +1011,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 </div>
                 {form.entry_kind !== 'opening_balance' && (
                   <div>
-                    <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Service / Head</label>
+                    <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Category</label>
                     <input
                       list="ledger-service-presets"
                       value={form.service_label}

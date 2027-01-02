@@ -142,7 +142,8 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
   // Sub-filters for tabs
   const [salesReceiptFilter, setSalesReceiptFilter] = useState<'all' | 'missing' | 'attached'>('all');
   const [salesViewMode, setSalesViewMode] = useState<'grouped' | 'by_employee' | 'individual'>('grouped');
-  const [salesPeriodFilter, setSalesPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [salesPeriodFilter, setSalesPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'year' | 'custom'>('all');
+  const [salesYearFilter, setSalesYearFilter] = useState<string>(String(new Date().getFullYear()));
   const [salesDateFrom, setSalesDateFrom] = useState('');
   const [salesDateTo, setSalesDateTo] = useState('');
   const [salesRepFilter, setSalesRepFilter] = useState<string>('all');
@@ -305,6 +306,16 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
     setIsLogAttendanceOpen(false);
   };
 
+  // Available years for Sales Audit filter
+  const salesYearOptions = useMemo(() => {
+    const curr = new Date().getFullYear();
+    const yrs = new Set<string>([String(curr), String(curr - 1), String(curr - 2)]);
+    (auditData?.sales || []).forEach(item => {
+      if (item.date) yrs.add(item.date.slice(0, 4));
+    });
+    return Array.from(yrs).sort((a, b) => b.localeCompare(a));
+  }, [auditData?.sales]);
+
   // Unique sales employees for dropdown filter
   const salesRepOptions = useMemo(() => {
     const names = new Set<string>();
@@ -335,6 +346,7 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
         if (salesPeriodFilter === 'today' && dayStr !== todayStr) return false;
         if (salesPeriodFilter === 'week' && (dayStr < weekStartStr || dayStr > todayStr)) return false;
         if (salesPeriodFilter === 'month' && (dayStr < monthStartStr || dayStr > todayStr)) return false;
+        if (salesPeriodFilter === 'year' && !dayStr.startsWith(`${salesYearFilter}-`)) return false;
         if (salesPeriodFilter === 'custom') {
           if (salesDateFrom && dayStr < salesDateFrom) return false;
           if (salesDateTo && dayStr > salesDateTo) return false;
@@ -352,7 +364,7 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
       }
       return true;
     });
-  }, [auditData?.sales, salesReceiptFilter, salesRepFilter, salesPeriodFilter, salesDateFrom, salesDateTo, searchQuery]);
+  }, [auditData?.sales, salesReceiptFilter, salesRepFilter, salesPeriodFilter, salesYearFilter, salesDateFrom, salesDateTo, searchQuery]);
 
   // Live KPI metrics for active Sales Audit filter
   const salesAuditStats = useMemo(() => {
@@ -1632,6 +1644,7 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
                   { key: 'today', label: isRtl ? 'اليوم' : 'Today' },
                   { key: 'week', label: isRtl ? 'هذا الأسبوع' : 'Week' },
                   { key: 'month', label: isRtl ? 'هذا الشهر' : 'Month' },
+                  { key: 'year', label: isRtl ? 'السنة' : 'Year' },
                   { key: 'custom', label: isRtl ? 'مخصص' : 'Custom' },
                 ] as const).map(p => (
                   <button
@@ -1646,6 +1659,18 @@ export default function HRAdminPortal({ pageMode }: HRAdminPortalProps = {}) {
                   </button>
                 ))}
               </div>
+
+              {salesPeriodFilter === 'year' && (
+                <select
+                  value={salesYearFilter}
+                  onChange={e => setSalesYearFilter(e.target.value)}
+                  className="bg-background border border-border rounded-xl px-2.5 py-1.5 text-xs font-bold font-mono text-foreground"
+                >
+                  {salesYearOptions.map(yr => (
+                    <option key={yr} value={yr}>{yr}</option>
+                  ))}
+                </select>
+              )}
 
               {salesPeriodFilter === 'custom' && (
                 <div className="flex items-center gap-1.5">
