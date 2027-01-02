@@ -115,7 +115,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       const { data } = await supabase
         .from('profiles')
         .select('id, full_name')
-        .in('role', ['admin', 'employee', 'marketing', 'hr', 'accounts'])
+        .in('role', ['admin', 'employee', 'marketing', 'hr', 'accounts'] as any)
         .order('full_name', { ascending: true });
       return data || [];
     },
@@ -126,7 +126,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
   const { data: manualEntries = [], isLoading: loadingManual, refetch: refetchManual } = useQuery({
     queryKey: ['general_journal_entries', selectedBranchId || 'all'],
     queryFn: async () => {
-      let q = (supabase.from('general_journal_entries') as any)
+      let q = (supabase as any).from('general_journal_entries')
         .select(`*, branch:branches!branch_id(id, name), recorder:profiles!recorded_by(full_name)`)
         .order('entry_date', { ascending: true })
         .order('created_at', { ascending: true });
@@ -169,7 +169,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     queryKey: ['ledger_auto_walkin_sales'],
     enabled: includeAutoSync,
     queryFn: async () => {
-      const { data, error } = await (supabase.from('walkin_sales') as any)
+      const { data, error } = await (supabase as any).from('walkin_sales')
         .select(`id, sale_date, created_at, client_name, service_name, total_amount, government_fee, profit, payment_method, branch_id, branch:branches!branch_id(name), employee:profiles!employee_id(full_name)`)
         .order('sale_date', { ascending: true });
       if (error) return [];
@@ -182,7 +182,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     queryKey: ['ledger_auto_branch_income'],
     enabled: includeAutoSync,
     queryFn: async () => {
-      const { data, error } = await (supabase.from('branch_income_entries') as any)
+      const { data, error } = await (supabase as any).from('branch_income_entries')
         .select(`id, entry_date, created_at, amount, payment_mode, client_name, service_category, work_description, ministry_fee, net_profit, receipt_number, receipt_url, notes, branch_id, branch:branches!branch_id(name), recorder:profiles!recorded_by(full_name)`)
         .order('entry_date', { ascending: true });
       if (error) return [];
@@ -195,7 +195,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     queryKey: ['ledger_auto_job_expenses'],
     enabled: includeAutoSync,
     queryFn: async () => {
-      const { data, error } = await (supabase.from('job_expenses') as any)
+      const { data, error } = await (supabase as any).from('job_expenses')
         .select(`id, amount, category, description, receipt_url, created_at, status, job:jobs!job_id(job_code, branch_id, branch:branches!branch_id(name)), recorder:profiles!employee_id(full_name)`)
         .eq('status', 'approved')
         .order('created_at', { ascending: true });
@@ -525,13 +525,13 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
       };
 
       if (editingEntryId) {
-        const { error } = await (supabase.from('general_journal_entries') as any)
+        const { error } = await (supabase as any).from('general_journal_entries')
           .update(payload)
           .eq('id', editingEntryId);
         if (error) throw error;
         toast.success('Ledger entry updated & running balance recalculated!');
       } else {
-        const { error } = await (supabase.from('general_journal_entries') as any)
+        const { error } = await (supabase as any).from('general_journal_entries')
           .insert({
             ...payload,
             recorded_by: profile?.id || null,
@@ -558,7 +558,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
 
   const deleteMutation = useMutation({
     mutationFn: async (rawId: string) => {
-      const { error } = await (supabase.from('general_journal_entries') as any).delete().eq('id', rawId);
+      const { error } = await (supabase as any).from('general_journal_entries').delete().eq('id', rawId);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -621,8 +621,8 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
     form.entry_kind === 'opening_balance'
       ? previewAmount
       : form.entry_kind === 'debit'
-      ? closingBalance - previewAmount
-      : closingBalance + previewAmount;
+        ? closingBalance - previewAmount
+        : closingBalance + previewAmount;
 
   return (
     <div className="space-y-5">
@@ -813,7 +813,11 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <th className="py-3 px-3 text-right whitespace-nowrap">Profit</th>
                 <th className="py-3 px-3 text-center">Slip</th>
                 <th className="py-3 px-3">Remarks</th>
-                {!readOnly && <th className="py-3 px-2 text-center whitespace-nowrap">Actions</th>}
+                {!readOnly && (
+                  <th className="py-3 px-3 text-center whitespace-nowrap sticky right-0 z-10 bg-card border-l border-border/60 shadow-[-6px_0_12px_-6px_rgba(0,0,0,0.3)]">
+                    Actions
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -824,7 +828,10 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <td className="py-2.5 px-3" colSpan={5}>Opening Balance</td>
                 <td className="py-2.5 px-3 text-right font-mono text-emerald-400">{formatOMR(openingBalance)}</td>
                 <td className="py-2.5 px-3 text-right font-mono text-primary">{formatOMR(openingBalance)}</td>
-                <td className="py-2.5 px-3" colSpan={readOnly ? 4 : 5}></td>
+                <td className="py-2.5 px-3" colSpan={4}></td>
+                {!readOnly && (
+                  <td className="py-2.5 px-3 sticky right-0 z-10 bg-card border-l border-border/60 shadow-[-6px_0_12px_-6px_rgba(0,0,0,0.3)]" />
+                )}
               </tr>
 
               {loadingManual ? (
@@ -896,7 +903,7 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                     </td>
                     <td className="py-2.5 px-3 text-muted-foreground max-w-[160px] truncate" title={row.remarks}>{row.remarks || '—'}</td>
                     {!readOnly && (
-                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap sticky right-0 z-10 bg-card border-l border-border/50 shadow-[-6px_0_12px_-6px_rgba(0,0,0,0.25)]">
                         {!row.is_auto && row.rawId && (
                           <div className="inline-flex items-center gap-1">
                             <button
@@ -975,13 +982,12 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                           opt.key === 'contra'
                             ? 'Internal Transfer'
                             : opt.key === 'opening_balance'
-                            ? 'Opening Balance'
-                            : prev.service_label,
+                              ? 'Opening Balance'
+                              : prev.service_label,
                       }))
                     }
-                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
-                      form.entry_kind === opt.key ? opt.cls : 'bg-background border-border text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${form.entry_kind === opt.key ? opt.cls : 'bg-background border-border text-muted-foreground hover:text-foreground'
+                      }`}
                   >
                     {opt.label}
                   </button>
@@ -1057,7 +1063,16 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                     min="0"
                     required
                     value={form.amount}
-                    onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                    onChange={(e) => {
+                      const nextAmt = e.target.value;
+                      const amtNum = parseFloat(nextAmt);
+                      const costNum = parseFloat(form.customer_cost);
+                      const nextProfit =
+                        Number.isFinite(amtNum) && Number.isFinite(costNum) && costNum > 0
+                          ? (amtNum - costNum).toFixed(3)
+                          : form.profit;
+                      setForm({ ...form, amount: nextAmt, profit: nextProfit });
+                    }}
                     placeholder="0.000"
                     className="w-full bg-background border border-border rounded-xl px-3 py-2 font-mono font-bold text-sm text-foreground"
                   />
@@ -1098,25 +1113,40 @@ export const PaymentLedgerBoard: React.FC<PaymentLedgerBoardProps> = ({
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Customer Cost (Optional)</label>
+                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">
+                        Actual Cost / Govt Fee (Optional)
+                      </label>
                       <input
                         type="number"
                         step="0.001"
                         value={form.customer_cost}
-                        onChange={(e) => setForm({ ...form, customer_cost: e.target.value })}
+                        onChange={(e) => {
+                          const nextCost = e.target.value;
+                          const costNum = parseFloat(nextCost);
+                          const amtNum = parseFloat(form.amount);
+                          const nextProfit =
+                            nextCost.trim() === '' || !Number.isFinite(costNum) || costNum <= 0
+                              ? ''
+                              : Number.isFinite(amtNum)
+                                ? (amtNum - costNum).toFixed(3)
+                                : '';
+                          setForm({ ...form, customer_cost: nextCost, profit: nextProfit });
+                        }}
                         placeholder="0.000"
                         className="w-full bg-background border border-border rounded-xl px-3 py-2 font-mono text-foreground"
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">Profit (Optional)</label>
+                      <label className="text-[10px] font-bold uppercase text-muted-foreground block mb-1">
+                        Profit (Auto: Amount − Cost)
+                      </label>
                       <input
                         type="number"
                         step="0.001"
                         value={form.profit}
                         onChange={(e) => setForm({ ...form, profit: e.target.value })}
                         placeholder="0.000"
-                        className="w-full bg-background border border-border rounded-xl px-3 py-2 font-mono text-foreground"
+                        className="w-full bg-background border border-border rounded-xl px-3 py-2 font-mono font-bold text-emerald-400"
                       />
                     </div>
                   </div>
